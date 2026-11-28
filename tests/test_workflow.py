@@ -2,8 +2,10 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import uuid
+import pytest
 
 from langchain_core.messages import AIMessage
+from temporalio.client import WorkflowFailureError
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
@@ -337,3 +339,31 @@ def test_accepted_reuse_appends_new_evidence(tmp_path, monkeypatch):
     assert result.revision == 1
     assert registry.evidence_for("asa-4-106100", 1) == [FULL, FULL_SECOND]
     registry.close()
+
+
+def test_repair_exhaustion_is_terminal_workflow_failure(tmp_path, monkeypatch):
+    for name in ("EMBED_API_MODEL", "EMBED_API_BASE_URL", "EMBED_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    registry = Registry(tmp_path / "registry.db")
+    values = [
+        observed("msg_id", "106100"), observed("action", "denied"), observed("protocol", "tcp"),
+        observed("src_ip", "131.9.85.43"), observed("src_port", "14015"),
+        observed("dst_ip", "191.189.210.52"), observed("dst_port", "22"), observed("hit_count", "1"),
+    ]
+    current_analysis = analysis(FULL, values)
+    factory = fake_factory(
+        current_analysis,
+        current_analysis,
+        specification(values),
+        candidate(old_parser(), FULL, values),
+        [],
+    )
+    try:
+        with pytest.raises(WorkflowFailureError):
+            asyncio.run(asyncio.wait_for(
+                execute_with_activities(settings(tmp_path), registry, FULL, factory),
+                timeout=20,
+            ))
+        assert registry.latest() == []
+    finally:
+        registry.close()

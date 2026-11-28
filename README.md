@@ -128,8 +128,8 @@ Verification/review могут вернуть работу в analysis, specific
 | Этап | Назначение и tools |
 |---|---|
 | Analysis (2) | Только необязательный `probe_format` и `report_feedback`; offsets вычисляет runner после ответа модели. |
-| Specification (19) | Analysis + `execute_grok_parser`, `validate_grok_result`. |
-| Construction (24) | Все Grok/pipeline execute/validate/evaluate, baseline/registry reads, `save_grok_pattern`. |
+| Specification (18 по умолчанию, 19 с web) | Registry/format/Grok reads; web только opt-in. |
+| Construction (23 по умолчанию, 24 с web) | Все Grok/pipeline execute/validate/evaluate, baseline/registry reads, `save_grok_pattern`. |
 | Review (11) | `locate_value`, три точных read tools и все execute/evaluate tools; без поиска, web и сохранения. |
 
 Полные сигнатуры и матрица доступа: [docs/tools.md](docs/tools.md).
@@ -146,6 +146,18 @@ Verification/review могут вернуть работу в analysis, specific
 Модель создаётся как streaming ChatDeepSeek с temperature=0 и отключённым HTTP timeout. Embeddings включаются только при всех трёх `EMBED_API_*`; иначе используется лексический fallback.
 
 `PARSER_AI_TIMEOUT_SECONDS`, `PARSER_AGENT_ACTIVITY_TIMEOUT_SECONDS` и `PARSER_AGENT_MAX_STAGE_ATTEMPTS` загружаются в Settings, но текущий workflow/model runner их не использует. Фактические лимиты описаны в документации.
+
+## Безопасность и отказоустойчивость
+
+- `StageFailure` в workflow является terminal failure, а не бесконечно повторяемой workflow task.
+- Non-retryable activities не повторяются; StageError передаётся в ApplicationError details.
+- Temporal слушает только `127.0.0.1`; history содержит RAW и не должен публиковаться без защиты.
+- Web search выключен по умолчанию, сниппеты недоверенные, RAW/observed values отправлять запрещено.
+- При opt-in `SEARXNG_BASE_URL` включает собственный SearXNG как единственный web provider; DDGS не добавляется.
+- Activity logs не содержат exception payload/traceback; только тип/код ошибки.
+- Embedding search привязан к текущей модели и проверяет dimension.
+- Grok expansion ограничен до 100000 символов до компиляции.
+- CI запускает compileall и pytest для push/pull request.
 
 ## Проверка
 

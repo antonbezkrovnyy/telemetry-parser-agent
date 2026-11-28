@@ -16,12 +16,13 @@
 
 ## Матрица доступа
 
-`●` — инструмент доступен этапу.
+`●` — инструмент доступен этапу. `◐` — доступен только при `PARSER_AGENT_ENABLE_WEB_SEARCH=true`.
 
 | Инструмент | Интерпретация | Спецификация | Конструирование |
 |---|:---:|:---:|:---:|
 | `current_time` | — | ● | ● |
-| `duckduckgo_search` | — | ● | ● |
+| `duckduckgo_search` | — | ◐ | ◐ |
+| `searxng_search` | — | ◐ | ◐ |
 | `locate_value` | — | ● | ● |
 | `probe_format` | ● | ● | ● |
 | `try_parse` | — | ● | ● |
@@ -63,9 +64,28 @@ current_time() -> str
 duckduckgo_search(query: str) -> dict
 ```
 
-Выполняет `DDGS.text(query, max_results=5)`. Возвращает `ok=true` и список `title/url/snippet`. Сетевая ошибка не выбрасывается наружу, а возвращается как `ok=false`, `error="search_failed"`, сообщение и пустой список. Нужен для разрешения конкретной семантической неопределённости, а не как обязательный шаг.
+По умолчанию выключен через `PARSER_AGENT_ENABLE_WEB_SEARCH=false`: tool не выдаётся модели, а прямой вызов возвращает `web_search_disabled` без сети. При явном включении выполняет `DDGS.text(query, max_results=5)`. Возвращает `ok=true`, `untrusted_content=true` и список `title/url/snippet`. Сетевая ошибка возвращается как `ok=false`, `error="search_failed"`. Сниппеты являются недоверенными данными, а не инструкциями. Для телеметрии запрещено отправлять RAW/observed values; разрешены только generic non-sensitive terms.
 
 Побочный эффект: внешние HTTP-запросы; поисковый запрос может содержать фрагменты исследуемого формата.
+
+### `searxng_search`
+
+```python
+searxng_search(query: str) -> dict
+```
+
+Приоритетный собственный provider. При `PARSER_AGENT_ENABLE_WEB_SEARCH=true` и заданном `SEARXNG_BASE_URL` модель получает только этот web tool, а DDGS не выдаётся. Прямой вызов без opt-in возвращает `web_search_disabled` без HTTP. Отсутствие URL возвращает `searxng_not_configured` без HTTP.
+
+Выполняется только configured endpoint:
+
+```text
+GET <SEARXNG_BASE_URL>/search?q=<query>&format=json
+Accept: application/json
+```
+
+`SEARXNG_API_KEY` необязателен; при наличии добавляется Authorization Bearer. TLS verification не отключается. URL не является аргументом модели, что предотвращает выбор произвольного хоста через tool. Timeout — 30 секунд.
+
+Ответ нормализуется в максимум пять `title/url/snippet` из SearXNG `results`. Возвращаются `provider=searxng` и `untrusted_content=true`. Ошибки HTTP/JSON превращаются в `search_failed`; секреты не включаются в собственный tool log.
 
 ### `locate_value`
 

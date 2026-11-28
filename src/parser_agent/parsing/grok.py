@@ -6,12 +6,15 @@ from parser_agent.contracts import FieldConstraint, GrokLayer, GrokPattern, Obse
 
 
 GROK_PATTERNS = {}
+MAX_EXPANDED_GROK_LENGTH = 100_000
 GROK_REFERENCE = regex.compile(r"%\{([A-Za-z0-9_]+)(?::([A-Za-z_][A-Za-z0-9_]*))?\}")
 
 
 def compile_grok(pattern: str, patterns: dict[str, str]) -> regex.Pattern:
     definitions = {**GROK_PATTERNS, **patterns}
     expanded = pattern
+    if len(expanded) > MAX_EXPANDED_GROK_LENGTH:
+        raise ValueError("grok_expanded_length_exceeded")
     for _ in range(20):
         changed = False
 
@@ -20,13 +23,15 @@ def compile_grok(pattern: str, patterns: dict[str, str]) -> regex.Pattern:
             name, capture = match.groups()
             if name not in definitions:
                 raise ValueError(
-                    f"unknown_grok_pattern:{name}; добавьте его в patterns или используйте встроенное имя"
+                    f"unknown_grok_pattern:{name}; добавьте его в patterns; встроенных имён нет"
                 )
             changed = True
             body = definitions[name]
             return f"(?<{capture}>{body})" if capture else f"(?:{body})"
 
         expanded = GROK_REFERENCE.sub(replace, expanded)
+        if len(expanded) > MAX_EXPANDED_GROK_LENGTH:
+            raise ValueError("grok_expanded_length_exceeded")
         if not changed:
             try:
                 return regex.compile(expanded)

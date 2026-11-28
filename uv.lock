@@ -1379,6 +1379,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "ddgs" },
+    { name = "httpx2" },
     { name = "langchain" },
     { name = "langchain-deepseek" },
     { name = "langgraph" },
@@ -1397,6 +1398,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "ddgs", specifier = ">=9.16.1" },
+    { name = "httpx2", specifier = ">=2.16.2" },
     { name = "langchain", specifier = ">=1.5.2" },
     { name = "langchain-deepseek", specifier = ">=1.2.1" },
     { name = "langgraph", specifier = ">=1.2.24" },

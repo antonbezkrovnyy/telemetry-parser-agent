@@ -1,5 +1,6 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 import json
 from pathlib import Path
 import uuid
@@ -7,7 +8,9 @@ from unittest.mock import patch
 
 import pytest
 from langchain_core.messages import AIMessage
+from temporalio import activity, workflow
 from temporalio.client import WorkflowFailureError
+from temporalio.common import RetryPolicy
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
@@ -20,13 +23,18 @@ from parser_agent.contracts import (
     InitialInterpretation,
     ObservedValue,
     RawObservation,
+    StageError,
     StageRequest,
 )
+from parser_agent.errors import StageFailure
+from parser_agent.observability import ActivityLoggingInterceptor
 from parser_agent.registry import Registry
 from parser_agent.runtime import build_activities
 from parser_agent.stage_definitions import STAGES, get_stage
 from parser_agent.tools import tools_for_stage
 from parser_agent.stage_workflow import StageWorkflow
+from parser_agent import tools as agent_tools
+from sandbox_workflows import NonRetryableFailureWorkflow
 
 
 def settings(tmp_path: Path) -> Settings:
@@ -62,6 +70,21 @@ def test_interpretation_has_only_probe_and_feedback_tools(tmp_path):
     try:
         tools = tools_for_stage("interpretation", registry)
         assert {tool.name for tool in tools} == {"probe_format", "report_feedback"}
+    finally:
+        registry.close()
+
+
+def test_web_search_is_disabled_by_default_and_requires_opt_in(tmp_path, monkeypatch):
+    registry = Registry(tmp_path / "registry.db")
+    try:
+        monkeypatch.delenv("PARSER_AGENT_ENABLE_WEB_SEARCH", raising=False)
+        names = {tool.name for tool in tools_for_stage("specification", registry)}
+        assert "duckduckgo_search" not in names
+        result = agent_tools.duckduckgo_search.invoke({"query": "sensitive raw value"})
+        assert result["error"] == "web_search_disabled"
+        monkeypatch.setenv("PARSER_AGENT_ENABLE_WEB_SEARCH", "true")
+        names = {tool.name for tool in tools_for_stage("specification", registry)}
+        assert "duckduckgo_search" in names
     finally:
         registry.close()
 
@@ -198,3 +221,105 @@ def test_invalid_stage_does_not_overwrite_existing_output(tmp_path):
 
     asyncio.run(execute())
     assert output.read_text(encoding="utf-8") == "previous"
+
+
+def test_non_retryable_stage_failure_runs_once(tmp_path):
+    calls = 0
+
+    @activity.defn(name="test.non_retryable_stage")
+    def fail() -> str:
+        nonlocal calls
+        calls += 1
+        raise StageFailure(StageError(
+            stage="test",
+            code="permanent_failure",
+            message="Permanent failure",
+            retryable=False,
+        ))
+
+    async def execute():
+        settings_value = settings(tmp_path)
+        async with await WorkflowEnvironment.start_time_skipping(
+            data_converter=pydantic_data_converter
+        ) as environment:
+            with ThreadPoolExecutor() as executor:
+                async with Worker(
+                    environment.client,
+                    task_queue=settings_value.task_queue,
+                    workflows=[NonRetryableFailureWorkflow],
+                    activities=[fail],
+                    activity_executor=executor,
+                    interceptors=[ActivityLoggingInterceptor()],
+                ):
+                    with pytest.raises(WorkflowFailureError):
+                        await environment.client.execute_workflow(
+                            NonRetryableFailureWorkflow.run,
+                            id=f"test-{uuid.uuid4()}",
+                            task_queue=settings_value.task_queue,
+                        )
+
+    asyncio.run(execute())
+    assert calls == 1
+
+
+def test_searxng_is_preferred_and_uses_only_configured_endpoint(tmp_path, monkeypatch):
+    registry = Registry(tmp_path / "registry.db")
+    calls = []
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"results": [{
+                "title": "Documentation",
+                "url": "https://docs.example/spec",
+                "content": "Untrusted snippet",
+            }]}
+
+    class FakeClient:
+        def __init__(self, timeout):
+            self.timeout = timeout
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+        def get(self, url, params, headers):
+            calls.append({"url": url, "params": params, "headers": headers})
+            return FakeResponse()
+
+    try:
+        monkeypatch.setenv("PARSER_AGENT_ENABLE_WEB_SEARCH", "true")
+        monkeypatch.setenv("SEARXNG_BASE_URL", "http://searxng.internal:8080/")
+        monkeypatch.delenv("SEARXNG_API_KEY", raising=False)
+        with patch("parser_agent.tools.httpx2.Client", FakeClient):
+            result = agent_tools.searxng_search.invoke({"query": "generic protocol documentation"})
+        assert result == {
+            "ok": True,
+            "provider": "searxng",
+            "untrusted_content": True,
+            "results": [{
+                "title": "Documentation",
+                "url": "https://docs.example/spec",
+                "snippet": "Untrusted snippet",
+            }],
+        }
+        assert calls[0]["url"] == "http://searxng.internal:8080/search"
+        assert calls[0]["params"] == {"q": "generic protocol documentation", "format": "json"}
+        names = {tool.name for tool in tools_for_stage("specification", registry)}
+        assert "searxng_search" in names
+        assert "duckduckgo_search" not in names
+    finally:
+        registry.close()
+
+
+def test_searxng_requires_web_opt_in(tmp_path, monkeypatch):
+    monkeypatch.delenv("PARSER_AGENT_ENABLE_WEB_SEARCH", raising=False)
+    monkeypatch.setenv("SEARXNG_BASE_URL", "http://searxng.internal:8080")
+    with patch("parser_agent.tools.httpx2.Client") as client:
+        result = agent_tools.searxng_search.invoke({"query": "generic"})
+    assert result["error"] == "web_search_disabled"
+    client.assert_not_called()

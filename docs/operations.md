@@ -40,6 +40,9 @@ UI 2.56.4 необходим для Chrome 158+: прежняя CSP `strict-dyna
 | `PARSER_AI_BASE_URL` | OpenAI-compatible base URL. |
 | `PARSER_AI_API_KEY` | API key; обязателен для реального провайдера. |
 | `EMBED_API_MODEL/BASE_URL/API_KEY` | Включают embeddings только при наличии всех трёх. |
+| `PARSER_AGENT_ENABLE_WEB_SEARCH` | Web tools выключены по умолчанию; только явный opt-in. |
+| `SEARXNG_BASE_URL` | При web opt-in включает собственный SearXNG и заменяет DDGS в наборе tools. |
+| `SEARXNG_API_KEY` | Необязательный Bearer key для SearXNG; не логируется собственным middleware. |
 
 ### Поля, которые сейчас не управляют поведением
 
@@ -114,7 +117,7 @@ Interceptor пишет для каждой Temporal attempt:
 - workflow_id/run_id;
 - attempt;
 - duration_ms;
-- exception traceback при failed.
+- только error type или стабильный StageError code/retryable при failed. Exception message, traceback и input payload в activity logs не выводятся.
 
 ### `parser_agent.tools`
 
@@ -136,7 +139,7 @@ Middleware пишет:
 - финальные ответы модели;
 - API keys.
 
-HTTP-клиенты и библиотеки могут иметь собственные INFO logs с URL/status. Traceback внешнего сервиса может содержать техническое сообщение провайдера.
+HTTP-клиенты и библиотеки могут иметь собственные INFO logs с URL/status. Сторонние библиотеки должны отдельно проверяться на предмет собственных сообщений с содержимым; interceptor сам exception payload не печатает.
 
 Уровень и формат логов через ENV сейчас не настраиваются. Файлового или внешнего log exporter нет.
 
@@ -208,6 +211,10 @@ HTTP-клиенты и библиотеки могут иметь собстве
 - Research: `<workflow_run_id>:research`.
 - Unknown feedback: `<workflow_run_id>:feedback`.
 - Model feedback: SHA-256 workflow run/activity/category/summary.
+
+## CI
+
+`.github/workflows/test.yml` запускает `uv sync`, compileall и `uv run pytest -q` на Ubuntu с Python 3.12 для push и pull request. Ruff/mypy пока не подключены.
 
 ## Текущие эксплуатационные ограничения
 

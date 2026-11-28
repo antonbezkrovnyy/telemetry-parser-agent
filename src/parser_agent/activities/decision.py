@@ -28,12 +28,10 @@ class DecisionActivity:
         matched = [item for item in evidence if item.matched]
         families = {item.candidate.family_id for item in matched}
         if len(families) > 1:
-            raise StageFailure(StageError(
-                stage="decision",
-                code="ambiguous_family",
-                message="Multiple families accepted the same record",
-                evidence=[observation.raw],
-            ))
+            return ResearchDecision(
+                kind="unknown",
+                reason="Multiple families accepted the same record; manual disambiguation is required",
+            )
         if matched:
             selected = matched[0].candidate
             return ResearchDecision(
@@ -81,9 +79,15 @@ class DecisionActivity:
         request: ReviewRequest,
         review: ReviewReport,
     ) -> ResearchDecision:
+        if not request.decision.family_id or request.decision.revision is None:
+            raise StageFailure(StageError(
+                stage="decision",
+                code="invalid_reuse_decision",
+                message="Reuse review conversion requires family_id and revision",
+            ))
         reference = CandidateReference(
-            family_id=request.decision.family_id or "",
-            revision=request.decision.revision or 0,
+            family_id=request.decision.family_id,
+            revision=request.decision.revision,
         )
         return ResearchDecision(
             kind="extend_layer",

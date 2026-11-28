@@ -71,8 +71,8 @@ class SemanticIndex:
         for family_id, revision, _, _ in rows:
             entity_id = f"{entity_type}:{family_id}@{revision}"
             row = self.connection.execute(
-                "SELECT vector_json FROM semantic_embeddings WHERE entity_id=?",
-                (entity_id,),
+                "SELECT vector_json FROM semantic_embeddings WHERE entity_id=? AND model_name=?",
+                (entity_id, os.environ["EMBED_API_MODEL"]),
             ).fetchone()
             if not row:
                 continue
@@ -92,8 +92,8 @@ class SemanticIndex:
                 content = self.grok_text(name, definition, description)
                 self.ensure(f"grok:{name}", content)
                 row = self.connection.execute(
-                    "SELECT vector_json FROM semantic_embeddings WHERE entity_id=?",
-                    (f"grok:{name}",),
+                    "SELECT vector_json FROM semantic_embeddings WHERE entity_id=? AND model_name=?",
+                    (f"grok:{name}", os.environ["EMBED_API_MODEL"]),
                 ).fetchone()
                 score = self._dot(query_vector, json.loads(row[0]))
                 patterns.append(self._grok_result(
@@ -149,6 +149,8 @@ class SemanticIndex:
 
     @staticmethod
     def _dot(left: list[float], right: list[float]) -> float:
+        if len(left) != len(right):
+            raise ValueError("embedding_dimension_mismatch")
         return sum(left_value * right_value for left_value, right_value in zip(left, right))
 
     @staticmethod

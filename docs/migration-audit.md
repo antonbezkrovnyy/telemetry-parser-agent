@@ -137,3 +137,35 @@ Envelope/payload остаются аналитическими гипотеза�
 - Coverage workflow с настоящей LLM: `created`, focused review, Grok registry и parser_evidence.
 - `uv run pytest -q`: 18 passed, включая isolated StageWorkflow, false-reuse/review/evidence и ICMP diff/regression.
 - Изолированный первый этап с настоящей LLM: успешный `output/interpretation.json` за 48 секунд, без Grok/registry/web tools.
+
+## Внешнее ревью: reliability/security hardening
+
+### Исправлено и проверено
+
+- `failure_exception_types=[StageFailure]` на ParserAgentWorkflow: исчерпание repair лимита завершается WorkflowFailureError вместо бесконечного workflow task retry.
+- StageFailure на activity преобразуется interceptor в ApplicationError с StageError details; `retryable=false` запрещает Temporal retry.
+- Non-retryable test выполняет activity ровно один раз.
+- Ambiguous Families возвращают `unknown`, а не poison-record StageFailure.
+- Embedding search фильтрует текущую model_name и отклоняет dimension mismatch.
+- Grok expansion имеет cap 100000 символов до regex compile; сообщение unknown pattern больше не ссылается на несуществующие built-ins.
+- Temporal ports привязаны к 127.0.0.1.
+- Web search выключен по умолчанию; snippets помечены untrusted, а промпты запрещают отправлять RAW/observed values.
+- Activity logs не печатают exception payload/traceback.
+- `httpx2` объявлен прямой зависимостью.
+- Добавлен GitHub Actions workflow с compileall/pytest.
+- Добавлены тесты на terminal failure, retry mapping, embeddings, expansion, ambiguity и web opt-in.
+- Добавлен собственный SearXNG provider: configured endpoint only, optional Bearer auth, untrusted snippets, приоритет над DDGS и отсутствие сети без opt-in. HTTP путь проверен mock-клиентом; реальный SearXNG instance не проверялся.
+
+### Сознательно оставлено следующей работой
+
+- Рост `parser_evidence`, compaction/representative baseline и Temporal payload limits.
+- Явный `max_length`/byte budget для RAW и детерминированный inspect специальных/Unicode/control символов.
+- Гонка номера revision при параллельных workflow.
+- Token/cost usage и реальный LLM-call budget вместо одних только model invocations.
+- Heartbeats внутри длительных model stages и фактическое подключение timeout ENV.
+- Полная миграция старых данных и feedback lifecycle.
+- Ruff/mypy и более строгий typing evaluation contracts.
+- Encryption codec для RAW в Temporal history.
+- Production authorization/policy для debug StageWorkflow.
+- Обобщение model adapter за пределами ChatDeepSeek и удаление старых provider-specific defaults.
+- Дополнительная проверка catch-all/free_text trust anchor.

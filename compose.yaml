@@ -10,8 +10,8 @@ services:
       - --db-filename
       - /var/lib/temporal/parser-agent-temporal.db
     ports:
-      - "7233:7233"
-      - "8233:8233"
+      - "127.0.0.1:7233:7233"
+      - "127.0.0.1:8233:8233"
     volumes:
       - temporal-data:/var/lib/temporal
     healthcheck:

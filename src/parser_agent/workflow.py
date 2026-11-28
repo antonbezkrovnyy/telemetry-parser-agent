@@ -26,7 +26,7 @@ from parser_agent.contracts import (
 from parser_agent.errors import StageFailure
 
 
-@workflow.defn
+@workflow.defn(failure_exception_types=[StageFailure])
 class ParserAgentWorkflow:
     def __init__(self) -> None:
         self._current_stage = "queued"
@@ -211,10 +211,7 @@ class ParserAgentWorkflow:
         analysis: InitialInterpretation,
         decision: ResearchDecision,
     ) -> tuple[ReviewRequest, ReviewReport]:
-        reference = CandidateReference(
-            family_id=decision.family_id or "",
-            revision=decision.revision or 0,
-        )
+        reference = self._reference(decision)
         request = await self._execute(
             "verification.reuse", [observation, analysis, reference], ReviewRequest
         )
@@ -226,10 +223,7 @@ class ParserAgentWorkflow:
         decision: ResearchDecision,
         request: ReviewRequest,
     ) -> ResearchOutcome:
-        reference = CandidateReference(
-            family_id=decision.family_id or "",
-            revision=decision.revision or 0,
-        )
+        reference = self._reference(decision)
         outcome = await self._execute(
             "acceptance.reuse", [reference, request], ResearchOutcome
         )
@@ -247,6 +241,18 @@ class ParserAgentWorkflow:
         )
         self._current_stage = "completed"
         return outcome
+
+    def _reference(self, decision: ResearchDecision) -> CandidateReference:
+        if not decision.family_id or decision.revision is None:
+            raise StageFailure(StageError(
+                stage="workflow",
+                code="invalid_reuse_decision",
+                message="Reuse requires non-empty family_id and revision",
+            ))
+        return CandidateReference(
+            family_id=decision.family_id,
+            revision=decision.revision,
+        )
 
     async def _model_execute(self, name: str, args: list, result_type):
         self._model_iterations += 1

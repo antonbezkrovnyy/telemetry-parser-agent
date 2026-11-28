@@ -49,6 +49,11 @@ docker compose down
 - Envelope/payload не управляют extend_layer. Окончательный kind определяет `decision.classify` по фактическому diff baseline и кандидата.
 - Каждое принятое создание/reuse записывается в `parser_evidence`; старая ревизия не мутирует.
 - Reviewer не имеет save tools и не может принять кандидата при verification failure.
+- `ParserAgentWorkflow` объявлен с `failure_exception_types=[StageFailure]`: исчерпание лимитов обязано завершать workflow, а не бесконечно повторять workflow task. Activity interceptor переводит StageFailure в ApplicationError с StageError details и non_retryable=not retryable.
+- Не печатайте exception messages/tracebacks с input payload в activity logs. Только тип или стабильный код ошибки.
+- Embedding search фильтрует model_name и требует одинаковую размерность vectors. Grok expansion ограничен 100000 символов до compile.
+- Temporal ports публикуются только на 127.0.0.1. Web tools выключены по умолчанию через PARSER_AGENT_ENABLE_WEB_SEARCH=false; сниппеты всегда untrusted, RAW/observed values в web query не отправляются.
+- При web opt-in и SEARXNG_BASE_URL модель получает только searxng_search, а DDGS не добавляется. Endpoint берётся только из конфигурации, не из аргументов модели; TLS verification не отключается.
 
 ## Добавление или изменение этапа
 

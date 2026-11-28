@@ -155,3 +155,5 @@ CLI сразу логирует workflow id вида `parser-stage-<activity>-<u
 - Temporal activity получает 180 секунд start_to_close и три attempts, как в основном workflow.
 
 Изолированный StageWorkflow не добавляет внешний repair loop: выполняется только логика выбранной activity и её внутренние ReAct/final-response limits.
+
+Это debug/development surface. Whitelist включает `registry.save` и acceptance для ручного тестирования, поэтому вызов этих этапов напрямую может обойти обычную последовательность verification/review. Не используйте StageWorkflow как production API без отдельной авторизации и policy checks.

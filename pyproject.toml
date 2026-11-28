@@ -8,6 +8,7 @@ dependencies = [
     "langchain>=1.5.2",
     "langchain-deepseek>=1.2.1",
     "langgraph>=1.2.24",
+    "httpx2>=2.16.2",
     "pydantic>=2.12",
     "openai>=3.57",
     "python-dotenv>=1.2.4",

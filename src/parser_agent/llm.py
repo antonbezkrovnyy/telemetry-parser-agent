@@ -119,7 +119,11 @@ def invoke_json(
         stage=stage,
         code="invalid_model_response",
         message="Model response does not match the required schema after correction attempts",
-        evidence=[str(last_error)],
+        evidence=[json.dumps(
+            last_error.errors(include_input=False),
+            ensure_ascii=False,
+            default=str,
+        ) if isinstance(last_error, ValidationError) else type(last_error).__name__],
         recovery="Correct the prompt, tools or model configuration",
         retryable=True,
     ))

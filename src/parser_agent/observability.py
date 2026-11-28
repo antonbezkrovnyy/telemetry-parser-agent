@@ -5,6 +5,8 @@ from typing import Any
 from temporalio import activity
 from temporalio.worker import ActivityInboundInterceptor, ExecuteActivityInput, Interceptor
 
+from parser_agent.errors import StageFailure
+
 
 logger = logging.getLogger("parser_agent.activity")
 
@@ -40,11 +42,21 @@ class LoggingActivityInboundInterceptor(ActivityInboundInterceptor):
         started = time.monotonic()
         try:
             result = await self.next.execute_activity(input)
-        except Exception:
-            logger.exception(
-                "event=failed activity=%s workflow_id=%s run_id=%s attempt=%s duration_ms=%s",
+        except StageFailure as error:
+            logger.error(
+                "event=failed activity=%s workflow_id=%s run_id=%s attempt=%s duration_ms=%s error_code=%s retryable=%s",
                 *context,
                 round((time.monotonic() - started) * 1000),
+                error.error.code,
+                error.error.retryable,
+            )
+            raise error.as_application_error() from error
+        except Exception as error:
+            logger.error(
+                "event=failed activity=%s workflow_id=%s run_id=%s attempt=%s duration_ms=%s error_type=%s",
+                *context,
+                round((time.monotonic() - started) * 1000),
+                type(error).__name__,
             )
             raise
         logger.info(

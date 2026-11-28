@@ -1,3 +1,6 @@
+import json
+import sqlite3
+
 import pytest
 from langgraph.errors import GraphRecursionError
 from temporalio.exceptions import ApplicationError
@@ -5,17 +8,25 @@ from pydantic import ValidationError
 from unittest.mock import patch
 
 from parser_agent.contracts import (
+    CandidateEvidence,
+    CandidateReference,
+    CoverageReport,
     FieldConstraint,
     GrokLayer,
     GrokPattern,
     Observation,
     ParserBaseline,
     ParserDefinition,
+    ParserResult,
+    RawObservation,
     RecordField,
 )
 from parser_agent.evaluation import classify_change, evaluate_candidate, locate_value
 from parser_agent import tools as agent_tools
 from parser_agent.llm import invoke_json
+from parser_agent.activities.decision import DecisionActivity
+from parser_agent.indexing import SemanticIndex
+from parser_agent.parsing.grok import compile_grok
 from parser_agent.contracts import InitialInterpretation
 
 
@@ -154,3 +165,65 @@ def test_agent_recursion_limit_is_non_retryable():
         with pytest.raises(ApplicationError) as error:
             invoke_json(object(), "system", "human", InitialInterpretation, "review")
     assert error.value.non_retryable
+
+
+def test_embedding_search_filters_model_and_rejects_dimension_mismatch(monkeypatch):
+    connection = sqlite3.connect(":memory:")
+    connection.execute(
+        "CREATE TABLE parser_families (family_id TEXT, revision INTEGER, "
+        "family_description_json TEXT, parser_description_json TEXT)"
+    )
+    connection.execute(
+        "INSERT INTO parser_families VALUES ('family', 1, '{}', '{}')"
+    )
+    index = SemanticIndex(connection)
+    monkeypatch.setenv("EMBED_API_MODEL", "new-model")
+    monkeypatch.setenv("EMBED_API_BASE_URL", "http://unused")
+    monkeypatch.setenv("EMBED_API_KEY", "unused")
+    monkeypatch.setattr(index, "_encode", lambda text: [1.0, 0.0])
+    connection.execute(
+        "INSERT INTO semantic_embeddings VALUES ('family:family@1', 'old-model', '', '', ?)",
+        (json.dumps([1.0, 0.0]),),
+    )
+    assert index.search("query").candidates == []
+    connection.execute(
+        "INSERT INTO semantic_embeddings VALUES ('family:family@1', 'new-model', '', '', ?) "
+        "ON CONFLICT(entity_id) DO UPDATE SET model_name=excluded.model_name, vector_json=excluded.vector_json",
+        (json.dumps([1.0, 0.0]),),
+    )
+    assert len(index.search("query").candidates) == 1
+    connection.execute(
+        "UPDATE semantic_embeddings SET vector_json=? WHERE entity_id='family:family@1'",
+        (json.dumps([1.0, 0.0, 0.0]),),
+    )
+    with pytest.raises(ValueError, match="embedding_dimension_mismatch"):
+        index.search("query")
+    connection.close()
+
+
+def test_grok_expansion_size_is_capped_before_regex_compilation():
+    patterns = {"P0": "x"}
+    for index in range(1, 20):
+        patterns[f"P{index}"] = f"%{{P{index - 1}}}%{{P{index - 1}}}"
+    with pytest.raises(ValueError, match="grok_expanded_length_exceeded"):
+        compile_grok("%{P19}", patterns)
+
+
+def test_ambiguous_family_is_unknown_not_poison_record():
+    references = [CandidateReference(family_id=name, revision=1) for name in ("a", "b")]
+    evidence = [
+        CandidateEvidence(
+            candidate=reference,
+            matched=True,
+            parser_result=ParserResult(ok=True),
+            coverage=CoverageReport(ok=True),
+        )
+        for reference in references
+    ]
+    decision = DecisionActivity().run(
+        RawObservation(raw="record"),
+        InitialInterpretation(summary="event", search_query="event"),
+        evidence,
+    )
+    assert decision.kind == "unknown"
+    assert "Multiple families" in decision.reason
