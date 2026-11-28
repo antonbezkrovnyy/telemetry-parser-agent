@@ -86,11 +86,11 @@ Materialized record включает captures, RAW и static `equals`. Dynamic-�
 
 Сначала coverage сравнивает same-named observed values с record. При coverage issues, но успешном parser/output validation вызывается `coverage.bind`: модель предлагает exact/contains/decomposes связи, а runner проверяет фактические значения, schema и required. Одно record field не доказывает несколько observed values; decomposition требует всех различных компонентов. При parser failure или validation issues binding не вызывается.
 
-Без доказанного покрытия кандидат не может быть reuse, даже если catch-all оставил пустой residual. При reuse bindings передаются в verification.reuse, заново проверяются после исполнения и попадают reviewer в VerificationReport.
+Без доказанного покрытия кандидат не может быть reuse, даже если catch-all оставил пустой residual. При reuse bindings передаются в verification.reuse, заново проверяются после исполнения и попадают reviewer в VerificationReport. При создании variant/extension workflow также передаёт bindings выбранного baseline в verification.run, чтобы нормализации вроде `<132>` → `132` не терялись. Bindings с target fields вне новой schema отбрасываются; дальше direct coverage либо оставшиеся relations обязаны доказать значение заново.
 
 ## Два решения на разных фазах
 
-`decision.run` выбирает предварительную ветку до конструирования. `extend_layer` на этой фазе — гипотеза.
+`decision.run` выбирает предварительную ветку до конструирования. `extend_layer` на этой фазе — гипотеза. Если один parser успешно исполнен, имеет доказанное coverage и только required_output_contract_mismatch, выбирается new_variant с baseline даже при unrelated uncertainties; прочие coverage failures этого обхода не имеют.
 
 После успешной verification/review `decision.classify` сравнивает кандидата с baseline:
 
@@ -114,7 +114,7 @@ ReviewIssue.area направляет следующую итерацию:
 - specification → specification;
 - parser → construction.
 
-Детерминированные verification issues с source/observed contract сразу создают specification repair, не дожидаясь reviewer.
+Детерминированные verification issues с source/observed contract сразу создают specification repair, не дожидаясь reviewer. После rejected alias reuse bound observed names вне старой schema заранее запускают specification до первого construction, чтобы не расходовать отдельный поздний repair цикл.
 
 ## Лимиты
 

@@ -313,6 +313,12 @@ def evaluate_candidate(
     analysis_raw: str | None = None,
     coverage_bindings: list[CoverageBinding] | None = None,
 ) -> VerificationReport:
+    if coverage_bindings is not None:
+        schema_names = {field.name for field in record_schema}
+        coverage_bindings = [
+            binding for binding in coverage_bindings
+            if all(field_name in schema_names for field_name in binding.record_fields)
+        ]
     if parser.kind == "pipeline":
         evaluation = pipeline.evaluate_observations(
             parser.stages, record_schema, observations, parser.constraints

@@ -126,7 +126,7 @@ Output специально является чистым объектом ре�
 | `registry.baseline` | `reference` | ParserBaseline |
 | `specification.run` | `observation`, `interpretation`, `decision`; optional `previous_specification`, `review` | SemanticSpecification |
 | `construction.run` | `observation`, `analysis`, `specification`, `decision`; optional `baseline`, `previous_candidate`, `previous_verification`, `review` | ParserCandidate |
-| `verification.run` | `observation`, `analysis`, `candidate`, `specification`; optional `baseline` | VerificationReport |
+| `verification.run` | `observation`, `analysis`, `candidate`, `specification`; optional `baseline`, `coverage` с наследуемыми bindings | VerificationReport |
 | `verification.reuse` | `observation`, `analysis`, `reference`; optional `coverage` с bindings выбранного кандидата | ReviewRequest |
 | `review.run` | `request` | ReviewReport |
 | `revision.run` | `observation`, `interpretation`, `decision`, `specification`, `candidate`, `verification` | RevisionPlan |

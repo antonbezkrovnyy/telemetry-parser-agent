@@ -121,6 +121,7 @@ STAGES = {
             argument("candidate", ParserCandidate),
             argument("specification", SemanticSpecification),
             argument("baseline", ParserBaseline | None, True),
+            argument("coverage", CoverageReport | None, True),
         ), VerificationReport),
         StageDefinition("verification.reuse", (
             argument("observation", RawObservation),

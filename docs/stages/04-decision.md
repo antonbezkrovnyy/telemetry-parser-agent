@@ -39,11 +39,17 @@ families = {item.candidate.family_id for item in matched}
 
 Если список evidence пуст, возвращается `new_family`. Причины могут быть разными: пустой реестр, пустой поиск после fallback или пропущенные отсутствующие записи. Uncertainties в этом случае не проверяются.
 
-### 4. Uncertainties → `unknown`
+### 4. Доказанный grammar + required-contract conflict → `new_variant`
 
-Если кандидаты были исполнены, ни один не совпал и `interpretation.uncertainties` непуст, возвращается `unknown`. Workflow не создаёт новый parser.
+До общего unknown проверяется один кандидат. Если parser_result.ok=true, validation_issues пусты, хотя бы одно поле покрыто, а все coverage issues имеют код `required_output_contract_mismatch`, выбирается `new_variant` с baseline. Причина: grammar и значения доказаны, но required output contract изменился. Unrelated uncertainties не мешают этой конкретной поправке.
 
-### 5. Ровно один неуспешный кандидат
+Любой дополнительный coverage code, parser/validation failure, отсутствие покрытых полей или несколько кандидатов отключают это правило.
+
+### 5. Uncertainties → `unknown`
+
+Если кандидаты были исполнены, ни один не совпал, не сработало required-contract правило и `interpretation.uncertainties` непуст, возвращается `unknown`. Workflow не создаёт новый parser.
+
+### 6. Ровно один неуспешный кандидат
 
 Если `len(evidence) == 1`, проверяются два правила.
 
@@ -64,7 +70,7 @@ candidate.candidate.family_id in interpretation.identifiers
 
 возвращается `extend_layer` с baseline. Предполагается частичное совпадение существующей грамматики.
 
-### 6. Иначе `new_family`
+### 7. Иначе `new_family`
 
 Несколько неуспешных кандидатов без matched, один кандидат без captures/failed_layer и другие оставшиеся случаи приводят к `new_family` без baseline.
 

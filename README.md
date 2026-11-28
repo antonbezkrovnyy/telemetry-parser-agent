@@ -16,6 +16,8 @@
 - Имена parser-полей capture-safe: `[A-Za-z_][A-Za-z0-9_]*`; dotted taxonomy и `@field` запрещены до отдельного mapping.
 - Reuse и новый кандидат проходят отдельный reviewer ReAct-агент.
 - `extend_layer/new_variant` определяются фактическим diff с baseline после проверки.
+- Required-output изменение на доказанном grammar направляется в new_variant с baseline, а не блокируется unrelated uncertainty.
+- Parser извлекает наблюдаемый синтаксис без derived fields и arithmetic/semantic acceptance gates; FamilyDescription не содержит instance-specific dynamic values.
 - Исправления направляются в analysis, specification или construction по владельцу ошибки.
 - Family сохраняет workflow, а не модель.
 - Каждое успешное применение записывается в `parser_evidence` без изменения старой ревизии.
@@ -180,6 +182,9 @@ uv run pytest -q
 - reuse с другими IP/ports дополняет evidence ledger;
 - semantic alias проходит coverage.bind + verification.reuse + review; value/required mismatch отклоняются;
 - contains/decomposes требуют фактических компонентов; одинаковые repeated values не доказывают несколько полей;
+- rejected alias reuse выравнивает specification до первого construction и сохраняет budget на финальный review;
+- inherited bindings применяются в verification нового candidate; `<132>` → `132` не требует отказа от нормализации;
+- required-output conflict создаёт новую variant-ревизию с baseline regression, несмотря на unrelated uncertainty;
 - TCP/UDP → ICMP проходит regression и классифицируется `extend_layer`;
 - schema change → `new_variant`;
 - optional-поле доказывается хотя бы одним observation, но не требуется в каждом RAW;

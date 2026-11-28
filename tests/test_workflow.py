@@ -404,6 +404,124 @@ def test_reuse_binds_semantic_alias_and_rechecks_it_before_acceptance(tmp_path, 
     registry.close()
 
 
+def test_rejected_alias_reuse_aligns_specification_before_first_construction(tmp_path, monkeypatch):
+    for name in ("EMBED_API_MODEL", "EMBED_API_BASE_URL", "EMBED_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    registry = Registry(tmp_path / "registry.db")
+    original_values = [
+        observed("msg_id", "106100"), observed("action", "denied"), observed("protocol", "tcp"),
+        observed("src_ip", "131.9.85.43"), observed("src_port", "14015"),
+        observed("dst_ip", "191.189.210.52"), observed("dst_port", "22"), observed("hit_count", "1"),
+    ]
+    aliased_values = [
+        observed("access_decision" if item.proposed_name == "action" else item.proposed_name, item.value)
+        for item in [
+            observed("msg_id", "106100"), observed("action", "denied"), observed("protocol", "tcp"),
+            observed("src_ip", "182.67.171.242"), observed("src_port", "15000"),
+            observed("dst_ip", "215.75.79.189"), observed("dst_port", "22"), observed("hit_count", "1"),
+        ]
+    ]
+    seed(registry, "asa-4-106100", FULL, full_parser(), original_values)
+    corrected_parser = full_parser().model_copy(deep=True)
+    corrected_parser.layers[0].pattern = corrected_parser.layers[0].pattern.replace(
+        "%{ACTION:action}", "%{ACTION:access_decision}"
+    )
+    binding_plan = CoverageBindingPlan(bindings=[CoverageBinding(
+        observed_name="access_decision",
+        record_fields=["action"],
+        relation="exact",
+        reason="Both fields denote the access-control decision",
+    )])
+    reviews = [
+        ReviewReport(
+            accepted=False,
+            summary="The existing description needs correction",
+            issues=[ReviewIssue(
+                area="parser",
+                code="instance_specific_family_description",
+                message="Replace current endpoint values with stable family semantics",
+            )],
+        ),
+        ReviewReport(accepted=True, summary="Aligned candidate is verified"),
+    ]
+    current_analysis = analysis(FULL_SECOND, aliased_values)
+    events = []
+    original_factory = fake_factory(
+        current_analysis,
+        current_analysis,
+        specification(aliased_values),
+        candidate(corrected_parser, FULL_SECOND, aliased_values),
+        reviews,
+        binding_plan,
+    )
+
+    def tracking_factory(model, tools, middleware, system_prompt):
+        if "independent evidence analysis" in system_prompt:
+            events.append("interpretation")
+        elif "Resolve observed-value coverage bindings" in system_prompt:
+            events.append("coverage")
+        elif "semantic event specification" in system_prompt:
+            events.append("specification")
+        elif "Construct an executable parser" in system_prompt:
+            events.append("construction")
+        elif "Independently review" in system_prompt:
+            events.append("review")
+        return original_factory(model, tools, middleware, system_prompt)
+
+    result = asyncio.run(execute_with_activities(settings(tmp_path), registry, FULL_SECOND, tracking_factory))
+    assert result.status == "created"
+    assert result.revision == 2
+    assert events == [
+        "interpretation", "coverage", "review", "specification", "construction", "review",
+    ]
+    assert "access_decision" in {
+        field["name"] for field in registry.get("asa-4-106100", 2)["record_schema"]
+    }
+    assert registry.evidence_for("asa-4-106100", 1) == [FULL]
+    registry.close()
+
+
+def test_required_output_change_creates_variant_with_baseline_regression(tmp_path, monkeypatch):
+    for name in ("EMBED_API_MODEL", "EMBED_API_BASE_URL", "EMBED_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    registry = Registry(tmp_path / "registry.db")
+    original_values = [
+        observed("msg_id", "106100"), observed("action", "denied", required=False),
+        observed("protocol", "tcp"), observed("src_ip", "131.9.85.43"),
+        observed("src_port", "14015"), observed("dst_ip", "191.189.210.52"),
+        observed("dst_port", "22"), observed("hit_count", "1"),
+    ]
+    corrected_values = [
+        observed("msg_id", "106100"), observed("action", "denied"), observed("protocol", "tcp"),
+        observed("src_ip", "182.67.171.242"), observed("src_port", "15000"),
+        observed("dst_ip", "215.75.79.189"), observed("dst_port", "22"), observed("hit_count", "1"),
+    ]
+    seed(registry, "asa-4-106100", FULL, full_parser(), original_values)
+    current_analysis = analysis(FULL_SECOND, corrected_values)
+    current_analysis.uncertainties = ["Opaque trailing hashes have no established semantic role"]
+    factory = fake_factory(
+        current_analysis,
+        current_analysis,
+        specification(corrected_values),
+        candidate(full_parser(), FULL_SECOND, corrected_values),
+        [ReviewReport(accepted=True, summary="Required output correction is verified")],
+    )
+    result = asyncio.run(execute_with_activities(settings(tmp_path), registry, FULL_SECOND, factory))
+    assert result.status == "created"
+    assert result.family_id == "asa-4-106100"
+    assert result.revision == 2
+    assert registry.evidence_for("asa-4-106100", 1) == [FULL]
+    assert registry.evidence_for("asa-4-106100", 2) == [FULL_SECOND]
+    old_record = registry.get("asa-4-106100", 1)
+    new_record = registry.get("asa-4-106100", 2)
+    old_action = next(field for field in old_record["record_schema"] if field["name"] == "action")
+    new_action = next(field for field in new_record["record_schema"] if field["name"] == "action")
+    assert old_action["required"] is False
+    assert new_action["required"] is True
+    assert new_record["verification"]["baseline"]
+    registry.close()
+
+
 def test_repair_exhaustion_is_terminal_workflow_failure(tmp_path, monkeypatch):
     for name in ("EMBED_API_MODEL", "EMBED_API_BASE_URL", "EMBED_API_KEY"):
         monkeypatch.delenv(name, raising=False)

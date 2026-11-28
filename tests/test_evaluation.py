@@ -11,6 +11,7 @@ from parser_agent.contracts import (
     CandidateEvidence,
     CandidateReference,
     CoverageBinding,
+    CoverageIssue,
     CoverageReport,
     FieldConstraint,
     GrokLayer,
@@ -231,6 +232,39 @@ def test_ambiguous_family_is_unknown_not_poison_record():
     assert "Multiple families" in decision.reason
 
 
+def test_required_contract_change_routes_to_variant_despite_unrelated_uncertainties():
+    reference = CandidateReference(family_id="family", revision=1)
+    evidence = CandidateEvidence(
+        candidate=reference,
+        matched=False,
+        parser_result=ParserResult(ok=True, captures={"severity": "4"}),
+        coverage=CoverageReport(
+            ok=False,
+            covered_fields=["action"],
+            issues=[CoverageIssue(
+                code="required_output_contract_mismatch",
+                field="severity",
+                message="Required observed value is optional in the stored schema",
+            )],
+        ),
+    )
+    interpretation = InitialInterpretation(
+        summary="Known event with an unrelated uncertainty",
+        uncertainties=["Opaque trailing token has no established meaning"],
+        search_query="known event",
+    )
+    decision = DecisionActivity().run(RawObservation(raw="record"), interpretation, [evidence])
+    assert decision.kind == "new_variant"
+    assert decision.baseline == reference
+    evidence.coverage.issues.append(CoverageIssue(
+        code="uncovered_observed_field",
+        field="opaque_token",
+        message="An observed value is not materialized",
+    ))
+    decision = DecisionActivity().run(RawObservation(raw="record"), interpretation, [evidence])
+    assert decision.kind == "unknown"
+
+
 def coverage_analysis(name, value):
     return InitialInterpretation(
         summary="Observed event",
@@ -255,6 +289,50 @@ def coverage_schema(names, required=True):
         )
         for name in names
     ]
+
+
+def test_new_candidate_reuses_applicable_bindings_and_drops_stale_targets():
+    parser = ParserDefinition(
+        patterns=[GrokPattern(
+            name="DECIMAL",
+            definition="[0-9]+",
+            description="Unsigned decimal",
+            positive_examples=["132"],
+            negative_examples=["abc"],
+        )],
+        layers=[GrokLayer(
+            name="priority",
+            source="raw",
+            pattern="<%{DECIMAL:syslog_priority}>",
+        )],
+    )
+    bindings = [
+        CoverageBinding(
+            observed_name="syslog_priority",
+            record_fields=["syslog_priority"],
+            relation="contains",
+            reason="The normalized priority is the numeric component inside angle brackets",
+        ),
+        CoverageBinding(
+            observed_name="device_ip",
+            record_fields=["retired_host_name"],
+            relation="exact",
+            reason="Stale binding from the previous schema",
+        ),
+    ]
+    report = evaluate_candidate(
+        parser,
+        coverage_schema(["syslog_priority"]),
+        [Observation(raw="<132>")],
+        analysis=coverage_analysis("syslog_priority", "<132>"),
+        analysis_raw="<132>",
+        coverage_bindings=bindings,
+    )
+    assert report.ok, report.model_dump_json()
+    coverage = report.candidate[0]["coverage"]
+    assert coverage["covered_fields"] == ["syslog_priority"]
+    assert [binding["observed_name"] for binding in coverage["bindings"]] == ["syslog_priority"]
+    assert report.candidate[0]["record"]["syslog_priority"] == "132"
 
 
 def test_exact_binding_accepts_semantic_alias_with_equal_value():

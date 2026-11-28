@@ -45,6 +45,22 @@ class DecisionActivity:
                 kind="new_family",
                 reason="No existing candidate is available",
             )
+        if len(evidence) == 1:
+            candidate = evidence[0]
+            coverage_codes = {issue.code for issue in candidate.coverage.issues}
+            if (
+                candidate.parser_result.ok
+                and not candidate.validation_issues
+                and candidate.coverage.covered_fields
+                and coverage_codes == {"required_output_contract_mismatch"}
+            ):
+                return ResearchDecision(
+                    kind="new_variant",
+                    family_id=candidate.candidate.family_id,
+                    revision=candidate.candidate.revision,
+                    baseline=candidate.candidate,
+                    reason="The existing grammar has proven coverage, but the required output contract changed",
+                )
         if interpretation.uncertainties:
             return ResearchDecision(
                 kind="unknown",

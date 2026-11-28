@@ -11,6 +11,7 @@ run(
     candidate: ParserCandidate,
     specification: SemanticSpecification,
     baseline: ParserBaseline | None = None,
+    coverage: CoverageReport | None = None,
 ) -> VerificationReport
 ```
 
@@ -38,7 +39,9 @@ Dynamic-поле без capture и static без capture/equals являются
 
 ### Coverage
 
-Для исходного RAW вычисляется CoverageReport. При создании каждое observed required/optional значение должно совпасть с same-named materialized record field. Для reuse дополнительно допустимы заранее проверенные [CoverageBinding](03a-coverage.md): exact/contains/decomposes заново применяются к фактическому record. `evaluation["ok"]` пересчитывается после coverage; исходный parser ok не может перекрыть coverage failure.
+Для исходного RAW вычисляется CoverageReport. При создании каждое observed required/optional значение должно совпасть с same-named materialized record field. Для reuse и наследуемого variant/extension дополнительно допустимы заранее проверенные [CoverageBinding](03a-coverage.md): exact/contains/decomposes заново применяются к фактическому record. Verification нового candidate получает CoverageReport выбранного baseline через optional `coverage`.
+
+Перед применением inherited bindings отбрасываются только те, у которых не все target fields существуют в новой schema. Это удаляет stale aliases после переименования. Оставшиеся bindings заново проходят value/required checks; если observed value осталось без binding, применяется обычное direct same-name правило. `evaluation["ok"]` пересчитывается после coverage; исходный parser ok не может перекрыть coverage failure.
 
 ### Дополнительные инварианты
 
@@ -79,7 +82,7 @@ Reuse имеет собственный детерминированный пу�
 ### Фактический системный промпт
 
 ```text
-Independently review a parser result or a proposed reuse. You did not construct the candidate. Find missing observed semantics, false reuse, catch-all coverage gaps, incorrect static/dynamic classification, unsupported values, optional-field mistakes and baseline regressions. Coverage bindings are evidence claims, not proof: verify their relation against actual values and observed/stored meanings. Different names are acceptable; value-only or ambiguous mappings are not. Only confidence=observed values with required_output/optional_output require deterministic coverage; hypothesis/inferred values remain uncertainties and are not missing-coverage proof by themselves. Use only the supplied request and the focused read/execution tools to reproduce claims. Do not perform open-ended research, registry exploration or web search. Re-execute the supplied candidate at most once, then return the review with the evidence already available. Never trust prose or search scores. You cannot override a deterministic verification failure and cannot save anything. accepted=true is allowed only when verification.ok=true and every observed value is covered. If rejected, assign every issue to analysis, specification, parser or candidate_selection and provide concrete evidence. Return unknown rather than guessing when evidence is insufficient.
+Independently review a parser result or a proposed reuse. You did not construct the candidate. Find missing observed semantics, false reuse, catch-all coverage gaps, incorrect static/dynamic classification, unsupported values, optional-field mistakes and baseline regressions. Coverage bindings are evidence claims, not proof: verify their relation against actual values and observed/stored meanings. Different names are acceptable; value-only or ambiguous mappings are not. Only confidence=observed values with required_output/optional_output require deterministic coverage; hypothesis/inferred values remain uncertainties and are not missing-coverage proof by themselves. Baseline observations are historical regression evidence and are expected to differ from the current RAW; never reject solely because baseline and current observations are not identical. Parser scope is exact syntax extraction, not normalization: do not require derived fields, arithmetic relations or semantic consistency gates that are unnecessary for parsing the observed record. Use only the supplied request and the focused read/execution tools to reproduce claims. Do not perform open-ended research, registry exploration or web search. Re-execute the supplied candidate at most once, then return the review with the evidence already available. Never trust prose or search scores. You cannot override a deterministic verification failure and cannot save anything. accepted=true is allowed only when verification.ok=true and every confidence=observed required_output/optional_output value is covered. If rejected, assign every issue to analysis, specification, parser or candidate_selection and provide concrete evidence. Return unknown rather than guessing when evidence is insufficient.
 ```
 
 ### Runner review
@@ -95,6 +98,8 @@ Independently review a parser result or a proposed reuse. You did not construct 
 - analysis/candidate_selection → interpretation → search/execution/decision;
 - specification → specification;
 - parser → construction.
+
+Особый порядок rejected alias reuse: если перепроверенный VerificationReport содержит binding, чьё observed_name отсутствует в старой record_schema, workflow сначала вызывает specification.run с прежней specification и review, затем обнуляет previous candidate/verification и только потом вызывает construction. Это предотвращает поздний отдельный specification repair после первого construction и сохраняет budget для финального review. Прямые same-named значения и отсутствие bindings такого вызова не инициируют.
 
 После accepted нового кандидата `decision.classify` вычисляет окончательный extend_layer/new_variant/new_family по diff. После accepted reuse acceptance записывает evidence ledger. При исчерпании лимитов ревизия не создаётся.
 

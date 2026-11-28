@@ -7,6 +7,7 @@ from parser_agent.contracts import (
     CandidateEvidence,
     CandidateReference,
     CandidateSet,
+    CoverageReport,
     InitialInterpretation,
     ParserBaseline,
     ParserCandidate,
@@ -50,6 +51,7 @@ class ParserAgentWorkflow:
             "interpretation.run", [observation, None, None], InitialInterpretation
         )
         _, evidence, decision = await self._evaluate_candidates(observation, analysis)
+        coverage = self._coverage_for_decision(evidence, decision)
         self._decision = decision.kind
 
         if decision.kind == "unknown":
@@ -60,6 +62,7 @@ class ParserAgentWorkflow:
         candidate = None
         verification = None
         review = None
+        align_specification = False
 
         if decision.kind == "reuse":
             request, review = await self._review_reuse(observation, analysis, decision, evidence)
@@ -69,10 +72,12 @@ class ParserAgentWorkflow:
                 "decision.from_reuse_review", [request, review], ResearchDecision
             )
             self._decision = decision.kind
+            coverage = self._coverage_for_decision(evidence, decision)
             baseline = await self._load_baseline(decision)
             specification = request.specification
             candidate = request.candidate
             verification = request.verification
+            align_specification = self._needs_specification_alignment(request)
 
         for repair_iteration in range(1, 4):
             self._repair_iteration = repair_iteration
@@ -83,6 +88,7 @@ class ParserAgentWorkflow:
                     "interpretation.run", [observation, analysis, review], InitialInterpretation
                 )
                 _, evidence, decision = await self._evaluate_candidates(observation, analysis)
+                coverage = self._coverage_for_decision(evidence, decision)
                 self._decision = decision.kind
                 if decision.kind == "unknown":
                     return await self._accept_unknown(observation, analysis, decision)
@@ -95,16 +101,18 @@ class ParserAgentWorkflow:
                         "decision.from_reuse_review", [request, review], ResearchDecision
                     )
                     self._decision = decision.kind
+                    coverage = self._coverage_for_decision(evidence, decision)
                     baseline = await self._load_baseline(decision)
                     specification = request.specification
                     candidate = request.candidate
                     verification = request.verification
+                    align_specification = self._needs_specification_alignment(request)
                 else:
                     specification = None
                     candidate = None
                     verification = None
 
-            if specification is None or (
+            if specification is None or align_specification or (
                 review and any(issue.area == "specification" for issue in review.issues)
             ):
                 specification = await self._model_execute(
@@ -114,6 +122,7 @@ class ParserAgentWorkflow:
                 )
                 candidate = None
                 verification = None
+                align_specification = False
 
             candidate = await self._model_execute(
                 "construction.run",
@@ -131,7 +140,7 @@ class ParserAgentWorkflow:
             )
             verification = await self._execute(
                 "verification.run",
-                [observation, analysis, candidate, specification, baseline],
+                [observation, analysis, candidate, specification, baseline, coverage],
                 VerificationReport,
             )
             if not verification.ok:
@@ -264,6 +273,29 @@ class ParserAgentWorkflow:
         )
         self._current_stage = "completed"
         return outcome
+
+    def _coverage_for_decision(
+        self,
+        evidence: list[CandidateEvidence],
+        decision: ResearchDecision,
+    ) -> CoverageReport | None:
+        reference = decision.baseline
+        if reference is None:
+            return None
+        selected = next((
+            item for item in evidence
+            if item.candidate.family_id == reference.family_id
+            and item.candidate.revision == reference.revision
+        ), None)
+        return selected.coverage if selected is not None else None
+
+    def _needs_specification_alignment(self, request: ReviewRequest) -> bool:
+        schema_names = {field.name for field in request.specification.record_schema}
+        return any(
+            binding.get("observed_name") not in schema_names
+            for result in request.verification.candidate
+            for binding in (result.get("coverage") or {}).get("bindings", [])
+        )
 
     def _reference(self, decision: ResearchDecision) -> CandidateReference:
         if not decision.family_id or decision.revision is None:

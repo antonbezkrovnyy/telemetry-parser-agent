@@ -31,6 +31,7 @@ class VerificationActivity:
         candidate: ParserCandidate,
         specification: SemanticSpecification,
         baseline: ParserBaseline | None = None,
+        coverage: CoverageReport | None = None,
     ) -> VerificationReport:
         issues = self._contract_issues(candidate, specification, analysis)
         if issues:
@@ -42,6 +43,7 @@ class VerificationActivity:
             baseline,
             analysis,
             observation.raw,
+            coverage.bindings if coverage is not None else None,
         )
 
     @activity.defn(name="verification.reuse")

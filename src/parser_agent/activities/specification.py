@@ -40,6 +40,10 @@ class SpecificationActivity:
             "raw is dynamic and required. severity, action and protocol are always dynamic. "
             "msg_id is static and required only when observed and used as the family key. "
             "required=true only for fields required by every valid variant. Do not invent values. "
+            "Align required flags with the proposed grammar: a mandatory clause/capture cannot be optional merely "
+            "because analysis used optional_output; optional means a valid variant can omit it. "
+            "Specify extraction, not normalization: derived values and arithmetic/semantic consistency relations "
+            "are outside parser scope. "
             "If a review contains specification issues, correct those issues in the complete specification."
         )
         human = "\n".join([

@@ -44,12 +44,17 @@ docker compose down
 - Не обходите проверку кандидата и не сохраняйте `verification.ok=false` как обычную ревизию.
 - `matched` и сохранение требуют исполнения, output contract, observed coverage и independent review. Пустой residual не доказывает полноту.
 - При разных analysis/parser именах `coverage.bind` только предлагает CoverageBinding; runner проверяет exact/contains/decomposes по materialized record. Нельзя принимать binding по одному совпадающему value, повторно использовать одно record field, закрывать required mismatch или терять bindings при verification.reuse.
+- После rejected alias reuse, если bound observed_name отсутствует в старой schema, specification.run выполняется до первого construction с previous_specification и review. Не создавайте поздний отдельный alignment repair после construction.
+- Workflow передаёт CoverageReport выбранного baseline в verification.run нового candidate, включая repair iterations. Evaluate отбрасывает bindings с target fields вне новой schema; это не должно обходить direct coverage или оставшиеся relation checks.
 - LLM не вычисляет offsets. На первом этапе runner вызывает string search после ответа; модель не вызывает locate_value. Повторные вхождения отмечаются на ObservedValue, без произвольного выбора.
 - `interpretation.run` имеет только `probe_format` и `report_feedback`. Запрещены Grok/try_parse/registry/web/current_time; первый этап должен завершать evidence analysis без открытого исследования.
 - RecordField.name и ObservedValue.proposed_name обязаны быть capture-safe `[A-Za-z_][A-Za-z0-9_]*`. Не используйте dotted taxonomy/@field в parser; это ответственность последующего mapping.
 - Envelope/payload не управляют extend_layer. Окончательный kind определяет `decision.classify` по фактическому diff baseline и кандидата.
+- Для одного успешно исполненного кандидата с доказанным coverage и только required_output_contract_mismatch decision.run выбирает new_variant с baseline даже при unrelated uncertainties. Другие coverage errors не обходят unknown.
+- Parser-агент извлекает наблюдаемый синтаксис, а не нормализует семантику. Не добавлять derived fields, arithmetic relations или semantic consistency gates как acceptance requirements.
+- FamilyDescription описывает стабильный класс события; текущие dynamic IP/ports/timestamps/counters в него не копируются.
 - Каждое принятое создание/reuse записывается в `parser_evidence`; старая ревизия не мутирует.
-- Reviewer не имеет save tools и не может принять кандидата при verification failure.
+- Reviewer не имеет save tools и не может принять кандидата при verification failure. Historical baseline observations предназначены для регрессии и могут отличаться от текущего RAW; это не defect. Только confidence=observed required/optional values участвуют в deterministic coverage.
 - `ParserAgentWorkflow` объявлен с `failure_exception_types=[StageFailure]`: исчерпание лимитов обязано завершать workflow, а не бесконечно повторять workflow task. Activity interceptor переводит StageFailure в ApplicationError с StageError details и non_retryable=not retryable.
 - Не печатайте exception messages/tracebacks с input payload в activity logs. Только тип или стабильный код ошибки.
 - Embedding search фильтрует model_name и требует одинаковую размерность vectors. Grok expansion ограничен 100000 символов до compile.
