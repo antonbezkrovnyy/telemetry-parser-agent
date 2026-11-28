@@ -6,6 +6,7 @@ from temporalio import activity
 from temporalio.worker import ActivityInboundInterceptor, ExecuteActivityInput, Interceptor
 
 from parser_agent.errors import StageFailure
+from parser_agent.phoenix import activity_trace, payload_text
 
 
 logger = logging.getLogger("parser_agent.activity")
@@ -40,28 +41,38 @@ class LoggingActivityInboundInterceptor(ActivityInboundInterceptor):
             *context,
         )
         started = time.monotonic()
-        try:
-            result = await self.next.execute_activity(input)
-        except StageFailure as error:
-            logger.error(
-                "event=failed activity=%s workflow_id=%s run_id=%s attempt=%s duration_ms=%s error_code=%s retryable=%s",
+        with activity_trace(input.args, info) as trace_span:
+            try:
+                result = await self.next.execute_activity(input)
+            except StageFailure as error:
+                if trace_span is not None:
+                    trace_span.set_attribute(
+                        "output.value",
+                        payload_text(error.error.model_dump(mode="json")),
+                    )
+                logger.error(
+                    "event=failed activity=%s workflow_id=%s run_id=%s attempt=%s duration_ms=%s error_code=%s retryable=%s",
+                    *context,
+                    round((time.monotonic() - started) * 1000),
+                    error.error.code,
+                    error.error.retryable,
+                )
+                raise error.as_application_error() from error
+            except Exception as error:
+                if trace_span is not None:
+                    trace_span.set_attribute("output.value", payload_text(str(error)))
+                logger.error(
+                    "event=failed activity=%s workflow_id=%s run_id=%s attempt=%s duration_ms=%s error_type=%s",
+                    *context,
+                    round((time.monotonic() - started) * 1000),
+                    type(error).__name__,
+                )
+                raise
+            if trace_span is not None:
+                trace_span.set_attribute("output.value", payload_text(result))
+            logger.info(
+                "event=completed activity=%s workflow_id=%s run_id=%s attempt=%s duration_ms=%s",
                 *context,
                 round((time.monotonic() - started) * 1000),
-                error.error.code,
-                error.error.retryable,
             )
-            raise error.as_application_error() from error
-        except Exception as error:
-            logger.error(
-                "event=failed activity=%s workflow_id=%s run_id=%s attempt=%s duration_ms=%s error_type=%s",
-                *context,
-                round((time.monotonic() - started) * 1000),
-                type(error).__name__,
-            )
-            raise
-        logger.info(
-            "event=completed activity=%s workflow_id=%s run_id=%s attempt=%s duration_ms=%s",
-            *context,
-            round((time.monotonic() - started) * 1000),
-        )
-        return result
+            return result

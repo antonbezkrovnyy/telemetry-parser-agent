@@ -143,6 +143,12 @@ HTTP-клиенты и библиотеки могут иметь собстве
 
 Уровень и формат логов через ENV сейчас не настраиваются. Файлового или внешнего log exporter нет.
 
+## Phoenix
+
+Phoenix UI доступен на `127.0.0.1:6006`, OTLP export использует HTTP `/v1/traces` и batch processing. Named volume `phoenix-data` сохраняет локальную SQLite. `PHOENIX_ENABLED=false` отключает tracing; проект по умолчанию `parser-agent`.
+
+Используются ручные CHAIN/LLM/TOOL spans с полными inputs/outputs, включая RAW. Явные credentials маскируются, но содержимое остаётся чувствительным. Token attributes описаны в [phoenix.md](phoenix.md). Для production нужны TLS, auth, content policy и закреплённая версия образа; Compose `latest` предназначен только для локальной разработки.
+
 ## Retry и лимиты
 
 | Механизм | Когда срабатывает | Лимит | Получает новые замечания? |

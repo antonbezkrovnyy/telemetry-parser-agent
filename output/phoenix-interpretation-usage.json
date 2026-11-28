@@ -1,0 +1,322 @@
+{
+  "summary": "Cisco ASA syslog event 106100 shows access-list CSM_FW_ACL_ denying TCP traffic from Outside/131.9.85.43(14015) to PUB_DMZ/191.189.210.52(22); the ACL entry matched once on its first hit.",
+  "envelope": "<132>Feb 12 2023 13:00:30 10.11.200.67",
+  "payload": "%ASA-4-106100: access-list CSM_FW_ACL_ denied tcp Outside/131.9.85.43(14015) -> PUB_DMZ/191.189.210.52(22) hit-cnt 1 first hit [0x6921d058, 0x00000000]",
+  "identifiers": [
+    "%ASA-4-106100",
+    "CSM_FW_ACL_"
+  ],
+  "stable_identifiers": [
+    "106100"
+  ],
+  "observed_values": [
+    {
+      "value": "<132>",
+      "proposed_name": "syslog_priority",
+      "meaning": "Syslog PRI field containing 132; standard decoding is facility 16 (local4) and severity 4 (warning).",
+      "confidence": "observed",
+      "parser_requirement": "optional_output",
+      "occurrences": [
+        {
+          "start": 0,
+          "end": 5
+        }
+      ],
+      "ambiguous_location": false
+    },
+    {
+      "value": "Feb 12 2023 13:00:30",
+      "proposed_name": "event_timestamp",
+      "meaning": "Event timestamp with no explicit timezone.",
+      "confidence": "observed",
+      "parser_requirement": "required_output",
+      "occurrences": [
+        {
+          "start": 5,
+          "end": 25
+        }
+      ],
+      "ambiguous_location": false
+    },
+    {
+      "value": "10.11.200.67",
+      "proposed_name": "device_ip",
+      "meaning": "IPv4 address of the syslog source/ASA device.",
+      "confidence": "observed",
+      "parser_requirement": "required_output",
+      "occurrences": [
+        {
+          "start": 26,
+          "end": 38
+        }
+      ],
+      "ambiguous_location": false
+    },
+    {
+      "value": "%ASA-4-106100",
+      "proposed_name": "asa_event_code",
+      "meaning": "Cisco ASA syslog event token for message ID 106100 at severity 4.",
+      "confidence": "observed",
+      "parser_requirement": "required_output",
+      "occurrences": [
+        {
+          "start": 41,
+          "end": 54
+        }
+      ],
+      "ambiguous_location": false
+    },
+    {
+      "value": "CSM_FW_ACL_",
+      "proposed_name": "access_list_name",
+      "meaning": "Name of the access control list that denied the traffic.",
+      "confidence": "observed",
+      "parser_requirement": "required_output",
+      "occurrences": [
+        {
+          "start": 68,
+          "end": 79
+        }
+      ],
+      "ambiguous_location": false
+    },
+    {
+      "value": "denied",
+      "proposed_name": "action",
+      "meaning": "Access-list action indicating the traffic was denied.",
+      "confidence": "observed",
+      "parser_requirement": "required_output",
+      "occurrences": [
+        {
+          "start": 80,
+          "end": 86
+        }
+      ],
+      "ambiguous_location": false
+    },
+    {
+      "value": "tcp",
+      "proposed_name": "protocol",
+      "meaning": "Transport protocol TCP.",
+      "confidence": "observed",
+      "parser_requirement": "required_output",
+      "occurrences": [
+        {
+          "start": 87,
+          "end": 90
+        }
+      ],
+      "ambiguous_location": false
+    },
+    {
+      "value": "Outside",
+      "proposed_name": "source_interface",
+      "meaning": "Source ASA interface or security-zone label.",
+      "confidence": "observed",
+      "parser_requirement": "optional_output",
+      "occurrences": [
+        {
+          "start": 91,
+          "end": 98
+        }
+      ],
+      "ambiguous_location": false
+    },
+    {
+      "value": "131.9.85.43",
+      "proposed_name": "source_ip",
+      "meaning": "Source IPv4 address.",
+      "confidence": "observed",
+      "parser_requirement": "required_output",
+      "occurrences": [
+        {
+          "start": 99,
+          "end": 110
+        }
+      ],
+      "ambiguous_location": false
+    },
+    {
+      "value": "14015",
+      "proposed_name": "source_port",
+      "meaning": "Source TCP port.",
+      "confidence": "observed",
+      "parser_requirement": "required_output",
+      "occurrences": [
+        {
+          "start": 111,
+          "end": 116
+        }
+      ],
+      "ambiguous_location": false
+    },
+    {
+      "value": "PUB_DMZ",
+      "proposed_name": "destination_interface",
+      "meaning": "Destination ASA interface or security-zone label.",
+      "confidence": "observed",
+      "parser_requirement": "optional_output",
+      "occurrences": [
+        {
+          "start": 121,
+          "end": 128
+        }
+      ],
+      "ambiguous_location": false
+    },
+    {
+      "value": "191.189.210.52",
+      "proposed_name": "destination_ip",
+      "meaning": "Destination IPv4 address.",
+      "confidence": "observed",
+      "parser_requirement": "required_output",
+      "occurrences": [
+        {
+          "start": 129,
+          "end": 143
+        }
+      ],
+      "ambiguous_location": false
+    },
+    {
+      "value": "22",
+      "proposed_name": "destination_port",
+      "meaning": "Destination TCP port.",
+      "confidence": "observed",
+      "parser_requirement": "required_output",
+      "occurrences": [
+        {
+          "start": 144,
+          "end": 146
+        }
+      ],
+      "ambiguous_location": false
+    },
+    {
+      "value": "1",
+      "proposed_name": "hit_count",
+      "meaning": "Number of times the access-list entry matched.",
+      "confidence": "observed",
+      "parser_requirement": "optional_output",
+      "occurrences": [
+        {
+          "start": 1,
+          "end": 2
+        },
+        {
+          "start": 9,
+          "end": 10
+        },
+        {
+          "start": 17,
+          "end": 18
+        },
+        {
+          "start": 26,
+          "end": 27
+        },
+        {
+          "start": 29,
+          "end": 30
+        },
+        {
+          "start": 30,
+          "end": 31
+        },
+        {
+          "start": 48,
+          "end": 49
+        },
+        {
+          "start": 51,
+          "end": 52
+        },
+        {
+          "start": 99,
+          "end": 100
+        },
+        {
+          "start": 101,
+          "end": 102
+        },
+        {
+          "start": 111,
+          "end": 112
+        },
+        {
+          "start": 114,
+          "end": 115
+        },
+        {
+          "start": 129,
+          "end": 130
+        },
+        {
+          "start": 131,
+          "end": 132
+        },
+        {
+          "start": 133,
+          "end": 134
+        },
+        {
+          "start": 138,
+          "end": 139
+        },
+        {
+          "start": 156,
+          "end": 157
+        },
+        {
+          "start": 174,
+          "end": 175
+        }
+      ],
+      "ambiguous_location": true
+    },
+    {
+      "value": "first hit",
+      "proposed_name": "hit_status",
+      "meaning": "Indicates that the logged match was the ACL entry's first hit.",
+      "confidence": "observed",
+      "parser_requirement": "optional_output",
+      "occurrences": [
+        {
+          "start": 158,
+          "end": 167
+        }
+      ],
+      "ambiguous_location": false
+    },
+    {
+      "value": "[0x6921d058, 0x00000000]",
+      "proposed_name": "first_hit_hashes",
+      "meaning": "Opaque bracketed hexadecimal first-hit/ACL metadata; not a stable event key.",
+      "confidence": "observed",
+      "parser_requirement": "optional_output",
+      "occurrences": [
+        {
+          "start": 168,
+          "end": 192
+        }
+      ],
+      "ambiguous_location": false
+    }
+  ],
+  "participants": [
+    "10.11.200.67",
+    "Outside/131.9.85.43(14015)",
+    "PUB_DMZ/191.189.210.52(22)",
+    "CSM_FW_ACL_"
+  ],
+  "action": "denied",
+  "result": "TCP connection denied by access-list",
+  "uncertainties": [
+    "The timestamp has no explicit timezone, so its local timezone interpretation is unknown.",
+    "The bare hit-count value `1` is contextually tied to `hit-cnt` and may be ambiguous for exact character location.",
+    "The bracketed hexadecimal pair is treated as opaque first-hit/ACL metadata, not as a stable event identifier.",
+    "`Outside` and `PUB_DMZ` are ASA interface/zone labels whose exact interface-versus-zone semantics depend on device configuration.",
+    "Syslog PRI decoding assumes standard facility/severity mapping."
+  ],
+  "search_query": "Cisco ASA syslog 106100 access-list denied TCP first hit"
+}

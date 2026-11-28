@@ -20,5 +20,15 @@ services:
       timeout: 3s
       retries: 30
 
+  phoenix:
+    image: arizephoenix/phoenix:latest
+    ports:
+      - "127.0.0.1:6006:6006"
+    environment:
+      - PHOENIX_SQL_DATABASE_URL=sqlite:////mnt/data/phoenix.db
+    volumes:
+      - phoenix-data:/mnt/data
+
 volumes:
   temporal-data:
+  phoenix-data:

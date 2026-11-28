@@ -54,6 +54,9 @@ docker compose down
 - Embedding search фильтрует model_name и требует одинаковую размерность vectors. Grok expansion ограничен 100000 символов до compile.
 - Temporal ports публикуются только на 127.0.0.1. Web tools выключены по умолчанию через PARSER_AGENT_ENABLE_WEB_SEARCH=false; сниппеты всегда untrusted, RAW/observed values в web query не отправляются.
 - При web opt-in и SEARXNG_BASE_URL модель получает только searxng_search, а DDGS не добавляется. Endpoint берётся только из конфигурации, не из аргументов модели; TLS verification не отключается.
+- Phoenix использует ручные CHAIN/LLM/TOOL spans и полные activity/agent/model/tool inputs/outputs, включая RAW. Не включайте auto-instrumentation. Явные credentials и Bearer values маскируются рекурсивно; произвольные секреты внутри RAW этим не гарантированно обнаруживаются. Phoenix должен оставаться в контролируемом private/local контуре.
+- Token counts берутся только из фактических usage metadata; отсутствие usage не является нулём и не оценивается.
+- Каждый model response должен получать LLM-span; callback должен закрывать span и при ошибках. Token usage logging/Phoenix не должен менять контракт результата этапа.
 
 ## Добавление или изменение этапа
 

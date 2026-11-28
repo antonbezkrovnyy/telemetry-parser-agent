@@ -1,0 +1,374 @@
+{
+  "summary": "Cisco ASA (Adaptive Security Appliance) syslog message with PRI <132>, header timestamp 'Feb 12 2023 13:00:30', and originator address 10.11.200.67. The payload is message ID %ASA-4-106100, a deny event from access list CSM_FW_ACL_ recording a denied TCP connection from Outside/131.9.85.43(14015) to PUB_DMZ/191.189.210.52(22), with hit count 1, flagged as the first hit, and two bracketed hexadecimal hash values. The event is a firewall ACL deny of an attempted inbound SSH connection to a DMZ host.",
+  "envelope": "<132>Feb 12 2023 13:00:30 10.11.200.67",
+  "payload": "%ASA-4-106100: access-list CSM_FW_ACL_ denied tcp Outside/131.9.85.43(14015) -> PUB_DMZ/191.189.210.52(22) hit-cnt 1 first hit [0x6921d058, 0x00000000]",
+  "identifiers": [
+    "ASA-4-106100",
+    "CSM_FW_ACL_",
+    "10.11.200.67",
+    "131.9.85.43",
+    "191.189.210.52"
+  ],
+  "stable_identifiers": [
+    "ASA-4-106100"
+  ],
+  "observed_values": [
+    {
+      "value": "132",
+      "proposed_name": "syslog_priority",
+      "meaning": "Syslog PRI value; decodes to facility 16 (local0) and severity 4 per standard syslog PRI encoding (inferred).",
+      "confidence": "observed",
+      "parser_requirement": "required_output",
+      "occurrences": [
+        {
+          "start": 1,
+          "end": 4
+        }
+      ],
+      "ambiguous_location": false
+    },
+    {
+      "value": "Feb 12 2023 13:00:30",
+      "proposed_name": "event_timestamp",
+      "meaning": "Timestamp in the syslog header indicating when the ASA generated the message; timezone is not stated in the raw event.",
+      "confidence": "observed",
+      "parser_requirement": "required_output",
+      "occurrences": [
+        {
+          "start": 5,
+          "end": 25
+        }
+      ],
+      "ambiguous_location": false
+    },
+    {
+      "value": "10.11.200.67",
+      "proposed_name": "device_ip",
+      "meaning": "IPv4 address of the reporting device (the ASA firewall) appearing in the syslog header.",
+      "confidence": "observed",
+      "parser_requirement": "required_output",
+      "occurrences": [
+        {
+          "start": 26,
+          "end": 38
+        }
+      ],
+      "ambiguous_location": false
+    },
+    {
+      "value": "ASA-4-106100",
+      "proposed_name": "message_id",
+      "meaning": "Cisco ASA syslog message identifier, where 4 is the severity and 106100 is the deny-connection-by-ACL message code.",
+      "confidence": "observed",
+      "parser_requirement": "required_output",
+      "occurrences": [
+        {
+          "start": 42,
+          "end": 54
+        }
+      ],
+      "ambiguous_location": false
+    },
+    {
+      "value": "4",
+      "proposed_name": "severity",
+      "meaning": "Severity level 4 (warning) embedded in the ASA message ID; consistent with PRI 132.",
+      "confidence": "inferred",
+      "parser_requirement": "optional_output",
+      "occurrences": [
+        {
+          "start": 46,
+          "end": 47
+        },
+        {
+          "start": 108,
+          "end": 109
+        },
+        {
+          "start": 112,
+          "end": 113
+        }
+      ],
+      "ambiguous_location": true
+    },
+    {
+      "value": "106100",
+      "proposed_name": "message_code",
+      "meaning": "Numeric ASA message code for 'access-list denied' connection events.",
+      "confidence": "inferred",
+      "parser_requirement": "optional_output",
+      "occurrences": [
+        {
+          "start": 48,
+          "end": 54
+        }
+      ],
+      "ambiguous_location": false
+    },
+    {
+      "value": "CSM_FW_ACL_",
+      "proposed_name": "access_list_name",
+      "meaning": "Name of the ASA access control list that evaluated and denied the connection.",
+      "confidence": "observed",
+      "parser_requirement": "required_output",
+      "occurrences": [
+        {
+          "start": 68,
+          "end": 79
+        }
+      ],
+      "ambiguous_location": false
+    },
+    {
+      "value": "denied",
+      "proposed_name": "action",
+      "meaning": "Action taken by the access list on the observed connection (the connection was dropped).",
+      "confidence": "observed",
+      "parser_requirement": "required_output",
+      "occurrences": [
+        {
+          "start": 80,
+          "end": 86
+        }
+      ],
+      "ambiguous_location": false
+    },
+    {
+      "value": "tcp",
+      "proposed_name": "protocol",
+      "meaning": "Transport protocol of the denied connection.",
+      "confidence": "observed",
+      "parser_requirement": "required_output",
+      "occurrences": [
+        {
+          "start": 87,
+          "end": 90
+        }
+      ],
+      "ambiguous_location": false
+    },
+    {
+      "value": "Outside",
+      "proposed_name": "src_interface",
+      "meaning": "ASA interface name on which the source of the connection was seen.",
+      "confidence": "observed",
+      "parser_requirement": "required_output",
+      "occurrences": [
+        {
+          "start": 91,
+          "end": 98
+        }
+      ],
+      "ambiguous_location": false
+    },
+    {
+      "value": "131.9.85.43",
+      "proposed_name": "src_ip",
+      "meaning": "IPv4 address of the connection initiator whose traffic was denied.",
+      "confidence": "observed",
+      "parser_requirement": "required_output",
+      "occurrences": [
+        {
+          "start": 99,
+          "end": 110
+        }
+      ],
+      "ambiguous_location": false
+    },
+    {
+      "value": "14015",
+      "proposed_name": "src_port",
+      "meaning": "Source TCP port of the denied connection, shown in parentheses after the source address.",
+      "confidence": "observed",
+      "parser_requirement": "required_output",
+      "occurrences": [
+        {
+          "start": 111,
+          "end": 116
+        }
+      ],
+      "ambiguous_location": false
+    },
+    {
+      "value": "PUB_DMZ",
+      "proposed_name": "dst_interface",
+      "meaning": "ASA interface name toward which the connection was directed.",
+      "confidence": "observed",
+      "parser_requirement": "required_output",
+      "occurrences": [
+        {
+          "start": 121,
+          "end": 128
+        }
+      ],
+      "ambiguous_location": false
+    },
+    {
+      "value": "191.189.210.52",
+      "proposed_name": "dst_ip",
+      "meaning": "IPv4 address of the connection target in the DMZ.",
+      "confidence": "observed",
+      "parser_requirement": "required_output",
+      "occurrences": [
+        {
+          "start": 129,
+          "end": 143
+        }
+      ],
+      "ambiguous_location": false
+    },
+    {
+      "value": "22",
+      "proposed_name": "dst_port",
+      "meaning": "Destination TCP port of the denied connection (SSH), shown in parentheses after the destination address.",
+      "confidence": "observed",
+      "parser_requirement": "required_output",
+      "occurrences": [
+        {
+          "start": 144,
+          "end": 146
+        }
+      ],
+      "ambiguous_location": false
+    },
+    {
+      "value": "1",
+      "proposed_name": "hit_count",
+      "meaning": "Number of times this flow has matched the deny access control entry (hit-cnt).",
+      "confidence": "observed",
+      "parser_requirement": "required_output",
+      "occurrences": [
+        {
+          "start": 1,
+          "end": 2
+        },
+        {
+          "start": 9,
+          "end": 10
+        },
+        {
+          "start": 17,
+          "end": 18
+        },
+        {
+          "start": 26,
+          "end": 27
+        },
+        {
+          "start": 29,
+          "end": 30
+        },
+        {
+          "start": 30,
+          "end": 31
+        },
+        {
+          "start": 48,
+          "end": 49
+        },
+        {
+          "start": 51,
+          "end": 52
+        },
+        {
+          "start": 99,
+          "end": 100
+        },
+        {
+          "start": 101,
+          "end": 102
+        },
+        {
+          "start": 111,
+          "end": 112
+        },
+        {
+          "start": 114,
+          "end": 115
+        },
+        {
+          "start": 129,
+          "end": 130
+        },
+        {
+          "start": 131,
+          "end": 132
+        },
+        {
+          "start": 133,
+          "end": 134
+        },
+        {
+          "start": 138,
+          "end": 139
+        },
+        {
+          "start": 156,
+          "end": 157
+        },
+        {
+          "start": 174,
+          "end": 175
+        }
+      ],
+      "ambiguous_location": true
+    },
+    {
+      "value": "first hit",
+      "proposed_name": "first_hit",
+      "meaning": "Indicator that this is the first occurrence of the flow matching the access list entry.",
+      "confidence": "observed",
+      "parser_requirement": "optional_output",
+      "occurrences": [
+        {
+          "start": 158,
+          "end": 167
+        }
+      ],
+      "ambiguous_location": false
+    },
+    {
+      "value": "0x6921d058",
+      "proposed_name": "flow_hash_1",
+      "meaning": "First of two bracketed hexadecimal values in the ASA message; per ASA behavior these encode the hashed flow tuple (inferred).",
+      "confidence": "inferred",
+      "parser_requirement": "optional_output",
+      "occurrences": [
+        {
+          "start": 169,
+          "end": 179
+        }
+      ],
+      "ambiguous_location": false
+    },
+    {
+      "value": "0x00000000",
+      "proposed_name": "flow_hash_2",
+      "meaning": "Second of two bracketed hexadecimal values in the ASA message; per ASA behavior part of the hashed flow tuple, observed here as zero (inferred).",
+      "confidence": "inferred",
+      "parser_requirement": "optional_output",
+      "occurrences": [
+        {
+          "start": 181,
+          "end": 191
+        }
+      ],
+      "ambiguous_location": false
+    }
+  ],
+  "participants": [
+    "ASA firewall 10.11.200.67 (reporting device)",
+    "Outside host 131.9.85.43:14015 (denied initiator)",
+    "PUB_DMZ host 191.189.210.52:22 (denied target)"
+  ],
+  "action": "denied TCP connection",
+  "result": "denied",
+  "uncertainties": [
+    "No timezone is specified for the header timestamp 'Feb 12 2023 13:00:30'; the source object provides neither a timezone nor a default year, so UTC normalization cannot be assumed.",
+    "The numeric value '4' is ambiguous as a standalone capture because it appears inside the message ID 'ASA-4-106100'; it should be extracted from that token.",
+    "The hit count value '1' is ambiguous as a bare capture because the string '1' also occurs in addresses and ports; it should be extracted only from the 'hit-cnt 1' context.",
+    "The meaning of the bracketed hex pair [0x6921d058, 0x00000000] is inferred from Cisco ASA documentation rather than stated in the event; it is treated as a flow hash and not as a stable identifier.",
+    "Interface names 'Outside' and 'PUB_DMZ' are used as provided; their mapping to physical interfaces is unknown."
+  ],
+  "search_query": "Cisco ASA %ASA-4-106100 access-list denied tcp connection hit count first hit firewall deny message fields"
+}

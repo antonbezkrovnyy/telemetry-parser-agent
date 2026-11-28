@@ -13,6 +13,7 @@
 7. [Аудит переноса исходного parser-агента](migration-audit.md) — восстановленные возможности, намеренные отличия и оставшиеся пробелы.
 8. [Изолированный запуск этапа](stage-runner.md) — StageWorkflow, входные JSON, output-файлы и все аргументы activities.
 9. [Реальная Cisco ASA-цепочка](example-asa.md) — все поля фактических outputs и ссылки на JSON каждого этапа.
+10. [Phoenix tracing и tokens](phoenix.md) — LLM/CHAIN/TOOL spans, фактический usage, приватность и локальный Phoenix.
 
 ## Этапы
 

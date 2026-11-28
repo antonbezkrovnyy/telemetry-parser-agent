@@ -1,0 +1,18 @@
+{
+  "summary": "The raw event is the bare two-word plaintext string 'hello world' with no delimiters, quotes, key-value separators, or format prefix. A deterministic format probe returned no CEF, CSV, or KV candidates (CEF rejected for missing 'CEF:<version>' prefix; CSV and KV produced no candidates), so the input is unstructured free text rather than a structured record. There are no semantically relevant, field-like values to capture: nothing identifies a host, user, address, timestamp, action, or result. The two tokens could be a human-readable message, a greeting, or a truncated test artifact, and their meaning cannot be determined from the content alone.",
+  "envelope": null,
+  "payload": "hello world",
+  "identifiers": [],
+  "stable_identifiers": [],
+  "observed_values": [],
+  "participants": [],
+  "action": null,
+  "result": null,
+  "uncertainties": [
+    "The input contains no field structure, so no observed values can be enumerated without inventing semantics.",
+    "Meaning of the literal text 'hello world' is unknown: it may be a message body, a test/placeholder payload, or truncated content.",
+    "No timestamp, host, user, application, or protocol context is present, so the event's origin and event type are undetermined.",
+    "Whether the two space-separated tokens should be treated as one free-text message or as two positional fields cannot be resolved deterministically."
+  ],
+  "search_query": "unstructured plaintext event free-text message with no parseable fields or delimiters"
+}

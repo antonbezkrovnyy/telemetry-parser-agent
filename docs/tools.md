@@ -320,6 +320,8 @@ evaluate_pipeline_candidate(
 
 `tools_for_stage("review", registry)` выдаёт 11 focused tools: `locate_value`, все execute/validate/evaluate, `get_parser_family`, `get_parser_research`, `get_grok_pattern`. Нет web, открытого registry/semantic search, `save_grok_pattern` или сохранения Family. Reviewer воспроизводит поставленный ReviewRequest и не начинает открытое исследование.
 
+При включённом Phoenix каждый tool call получает TOOL-span с полными аргументами и результатом. Явные credentials маскируются, но RAW и другое содержимое сохраняются; это предназначено только для контролируемого Phoenix.
+
 ## Типичная последовательность конструктора
 
 1. При необходимости `get_parser_family` / `get_parser_research` для baseline.

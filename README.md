@@ -158,6 +158,7 @@ Verification/review могут вернуть работу в analysis, specific
 - Embedding search привязан к текущей модели и проверяет dimension.
 - Grok expansion ограничен до 100000 символов до компиляции.
 - CI запускает compileall и pytest для push/pull request.
+- Phoenix на `127.0.0.1:6006` содержит полные activity/agent/LLM/tool inputs/outputs и фактические tokens. RAW является чувствительным содержимым; явные credentials маскируются. См. [docs/phoenix.md](docs/phoenix.md).
 
 ## Проверка
 
@@ -198,6 +199,7 @@ uv run pytest -q
 | `src/parser_agent/registry.py` | SQLite, Grok/Family registry, idempotency, feedback и evidence ledger. |
 | `src/parser_agent/indexing.py` | Grok/Family/parser embeddings, semantic и lexical search. |
 | `src/parser_agent/observability.py` | Logging setup и Temporal activity interceptor. |
+| `src/parser_agent/phoenix.py` | Phoenix setup, полные CHAIN/LLM/TOOL inputs/outputs, token counts и credential redaction. |
 | `src/parser_agent/activities/__init__.py` | Экспорт activity classes. |
 | `activities/interpretation.py` | Evidence analysis и подтверждение observed values. |
 | `activities/search.py` | Candidate search и fallback. |
@@ -216,5 +218,6 @@ uv run pytest -q
 | `tests/test_evaluation.py` | Diff, ICMP regression, optional/static fields и offsets. |
 | `tests/test_workflow.py` | Temporal false-reuse/review/evidence scenarios. |
 | `tests/test_stage_workflow.py` | Изолированные StageWorkflow, whitelist, input validation и JSON output files. |
+| `tests/test_phoenix.py` | Token usage, missing usage, полный content и credential redaction на in-memory OTel exporter. |
 
 При изменении назначения файла обновляйте эту таблицу и соответствующие документы в `docs/`.

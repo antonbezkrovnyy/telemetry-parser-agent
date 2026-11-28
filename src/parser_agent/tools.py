@@ -28,6 +28,7 @@ from parser_agent.contracts import (
 )
 from parser_agent.evaluation import locate_value as compute_occurrences
 from parser_agent.parsing import grok, pipeline
+from parser_agent.phoenix import payload_text, tool_trace
 from parser_agent.registry import Registry
 
 
@@ -53,7 +54,10 @@ def handle_tool_errors(
     started = time.monotonic()
     logger.info("event=tool_started tool=%s", name)
     try:
-        result = handler(request)
+        with tool_trace(name, request.tool_call.get("args", {})) as trace_span:
+            result = handler(request)
+            if trace_span is not None:
+                trace_span.set_attribute("output.value", payload_text(result))
     except ValidationError as error:
         result = ToolMessage(
             content=json.dumps({

@@ -5,6 +5,7 @@ from typing import Protocol
 
 import httpx2
 from langchain.agents import create_agent
+from langchain_core.callbacks import UsageMetadataCallbackHandler
 from langchain_core.messages import HumanMessage
 from langchain_deepseek import ChatDeepSeek
 from langgraph.errors import GraphRecursionError
@@ -14,6 +15,12 @@ from temporalio.exceptions import ApplicationError
 from parser_agent.config import Settings
 from parser_agent.contracts import StageError
 from parser_agent.errors import StageFailure
+from parser_agent.phoenix import (
+    PhoenixUsageCallbackHandler,
+    agent_trace,
+    configure_phoenix,
+    payload_text,
+)
 from parser_agent.tools import handle_tool_errors
 
 
@@ -29,6 +36,7 @@ class JsonModel(Protocol):
 
 
 def make_model(settings: Settings) -> JsonModel:
+    configure_phoenix(settings)
     return ChatDeepSeek(
         model=settings.model_name,
         base_url=settings.model_base_url,
@@ -36,6 +44,7 @@ def make_model(settings: Settings) -> JsonModel:
         temperature=0,
         timeout=httpx2.Timeout(None),
         streaming=True,
+        stream_usage=True,
     )
 
 
@@ -48,6 +57,46 @@ def invoke_json(
     tools: list | None = None,
     validator: Callable[[BaseModel], list[str]] | None = None,
     recursion_limit: int = AGENT_RECURSION_LIMIT,
+) -> BaseModel:
+    model_name = getattr(model, "model_name", getattr(model, "model", "unknown"))
+    usage_callback = UsageMetadataCallbackHandler()
+    phoenix_callback = PhoenixUsageCallbackHandler(stage, model_name)
+    with agent_trace(stage, model_name, {"system": system, "input": human}) as trace_span:
+        try:
+            result = _invoke_json(
+                model,
+                system,
+                human,
+                schema,
+                stage,
+                tools,
+                validator,
+                recursion_limit,
+                callbacks=[usage_callback, phoenix_callback],
+            )
+            if trace_span is not None:
+                trace_span.set_attribute("output.value", payload_text(result))
+            return result
+        finally:
+            usage = usage_callback.usage_metadata
+            logger.info(
+                "event=token_usage stage=%s reported=%s models=%s",
+                stage,
+                bool(usage),
+                json.dumps(usage, ensure_ascii=False, default=str),
+            )
+
+
+def _invoke_json(
+    model: JsonModel,
+    system: str,
+    human: str,
+    schema: type[BaseModel],
+    stage: str,
+    tools: list | None = None,
+    validator: Callable[[BaseModel], list[str]] | None = None,
+    recursion_limit: int = AGENT_RECURSION_LIMIT,
+    callbacks: list | None = None,
 ) -> BaseModel:
     schema_json = json.dumps(schema.model_json_schema(), ensure_ascii=False)
     agent = create_agent(
@@ -65,7 +114,10 @@ def invoke_json(
         try:
             final_state = agent.invoke(
                 {"messages": messages},
-                config={"recursion_limit": recursion_limit},
+                config={
+                    "recursion_limit": recursion_limit,
+                    "callbacks": callbacks or [],
+                },
             )
         except GraphRecursionError as error:
             raise ApplicationError(

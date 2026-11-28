@@ -17,6 +17,10 @@ class Settings:
     model_timeout_seconds: float
     activity_timeout_seconds: float
     max_stage_attempts: int
+    phoenix_enabled: bool = False
+    phoenix_project: str = "parser-agent"
+    phoenix_collector_endpoint: str = "http://127.0.0.1:6006"
+    phoenix_api_key: str | None = None
 
 
 def load_settings() -> Settings:
@@ -32,4 +36,12 @@ def load_settings() -> Settings:
         model_timeout_seconds=float(os.getenv("PARSER_AI_TIMEOUT_SECONDS", "120")),
         activity_timeout_seconds=float(os.getenv("PARSER_AGENT_ACTIVITY_TIMEOUT_SECONDS", "180")),
         max_stage_attempts=int(os.getenv("PARSER_AGENT_MAX_STAGE_ATTEMPTS", "3")),
+        phoenix_enabled=os.getenv("PHOENIX_ENABLED", "false").strip().casefold() in {
+            "1", "true", "yes", "on"
+        },
+        phoenix_project=os.getenv("PHOENIX_PROJECT", "parser-agent"),
+        phoenix_collector_endpoint=os.getenv(
+            "PHOENIX_COLLECTOR_ENDPOINT", "http://127.0.0.1:6006"
+        ),
+        phoenix_api_key=os.getenv("PHOENIX_API_KEY"),
     )
