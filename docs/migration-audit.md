@@ -47,7 +47,7 @@ ParserCandidate → verification.run → revision.run → registry.save → acce
 
 ### Разделение этапов
 
-Исходный общий набор TOOLS был доступен одному parser-агенту. Теперь действуют наборы 16/18/23 tools для interpretation/specification/construction. Поиск и исполнение существующих кандидатов дополнительно выполняются детерминированными Temporal activities, даже если модель не сделала соответствующий вызов.
+Исходный общий набор TOOLS был доступен одному parser-агенту. Теперь действуют наборы 2/18/23 tools для interpretation/specification/construction, 8 для coverage binding и 11 для independent review. Поиск и исполнение существующих кандидатов дополнительно выполняются детерминированными Temporal activities, даже если модель не сделала соответствующий вызов.
 
 ### Повторы
 
@@ -123,7 +123,9 @@ Batch prompts, группировка samples, ResearchBatchResponse и пров
 - parser_evidence ledger для каждого принятого применения;
 - общий лимит восьми model invocations;
 - capture-safe source field names, запрещающие ложный mismatch вида `source.ip` против `source_ip`;
-- автоматические тесты в `tests/`.
+- `coverage.bind` для semantic aliases и составных значений: модель предлагает CoverageBindingPlan, код проверяет actual record, verification.reuse повторяет bindings, reviewer проверяет их смысл;
+- отдельные CandidateEvidence.validation_issues, чтобы parser/schema failure не маскировался binding;
+- автоматические тесты в `tests/`, включая Temporal reuse с alias и evidence ledger.
 
 Envelope/payload остаются аналитическими гипотезами и не служат самостоятельным доказательством extend_layer. Diff выполняется по структуре существующего parser.
 
@@ -135,8 +137,12 @@ Envelope/payload остаются аналитическими гипотеза�
 - Реальный end-to-end `created` с сохранением Grok и тремя embeddings: Grok, Family, parser.
 - Temporal UI открыт и проверен в браузере: namespace default, страница workflows.
 - Coverage workflow с настоящей LLM: `created`, focused review, Grok registry и parser_evidence.
-- `uv run pytest -q`: 18 passed, включая isolated StageWorkflow, false-reuse/review/evidence и ICMP diff/regression.
+- `uv run pytest -q`: 38 passed после semantic coverage binding, включая isolated StageWorkflow, false-reuse/review/evidence, alias/decomposition/required/value mismatch и ICMP diff/regression.
 - Изолированный первый этап с настоящей LLM: успешный `output/interpretation.json` за 48 секунд, без Grok/registry/web tools.
+- Реальный reuse исходной ASA-записи: `parser-agent-b447296c-3872-401b-8c06-8f57545b17a5` прошёл coverage.bind с семью exact aliases, decision=reuse, повторную verification, independent review и acceptance.reuse. Parser/schema failure на несовместимом fixture без binding корректно привёл к unknown.
+- Реальная ASA с другими IP/ports: `parser-agent-7bfe2006-8e1c-4b4d-8e4a-e2fd2ee851c4` успешно связал десять aliases и прошёл verification.reuse, но independent review выявил optional/required severity mismatch и сохранённые старые dynamic endpoint values в Family description. После повторного analysis binding не стал обходить required mismatch; итог unknown, новый evidence не добавлен. Это консервативный отказ существующей ревизии, а не доказанный успешный reuse новых endpoint values.
+- Reviewer prompt уточнён по фактическому false positive: hypothesis/inferred hex values не являются обязательным observed coverage. Детерминированный runner и раньше требовал только confidence=observed required/optional values.
+- Phoenix изолированного `coverage.bind`: `parser-stage-coverage-bind-02287ab5-a32f-4c2d-b2f9-7166aee683bd`; activity/agent/LLM/tool spans имеют полные input/output, два LLM spans содержат фактические 9728 и 10898 total tokens. У основного worker PHOENIX_ENABLED был false, поэтому проверка выполнена в отдельной task queue с явным opt-in.
 
 ## Внешнее ревью: reliability/security hardening
 
@@ -161,7 +167,7 @@ Envelope/payload остаются аналитическими гипотеза�
 - Рост `parser_evidence`, compaction/representative baseline и Temporal payload limits.
 - Явный `max_length`/byte budget для RAW и детерминированный inspect специальных/Unicode/control символов.
 - Гонка номера revision при параллельных workflow.
-- Token/cost usage и реальный LLM-call budget вместо одних только model invocations.
+- Cost pricing и реальный LLM-call budget вместо одних только model activity invocations; фактические token counts уже передаются в Phoenix, когда provider их возвращает.
 - Heartbeats внутри длительных model stages и фактическое подключение timeout ENV.
 - Полная миграция старых данных и feedback lifecycle.
 - Ruff/mypy и более строгий typing evaluation contracts.

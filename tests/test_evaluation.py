@@ -10,18 +10,20 @@ from unittest.mock import patch
 from parser_agent.contracts import (
     CandidateEvidence,
     CandidateReference,
+    CoverageBinding,
     CoverageReport,
     FieldConstraint,
     GrokLayer,
     GrokPattern,
     Observation,
+    ObservedValue,
     ParserBaseline,
     ParserDefinition,
     ParserResult,
     RawObservation,
     RecordField,
 )
-from parser_agent.evaluation import classify_change, evaluate_candidate, locate_value
+from parser_agent.evaluation import assess_coverage, classify_change, evaluate_candidate, locate_value
 from parser_agent import tools as agent_tools
 from parser_agent.llm import invoke_json
 from parser_agent.activities.decision import DecisionActivity
@@ -227,3 +229,144 @@ def test_ambiguous_family_is_unknown_not_poison_record():
     )
     assert decision.kind == "unknown"
     assert "Multiple families" in decision.reason
+
+
+def coverage_analysis(name, value):
+    return InitialInterpretation(
+        summary="Observed event",
+        observed_values=[ObservedValue(
+            value=value,
+            proposed_name=name,
+            meaning=f"Meaning of {name}",
+            confidence="observed",
+        )],
+        search_query="observed event",
+    )
+
+
+def coverage_schema(names, required=True):
+    return [
+        RecordField(
+            name=name,
+            category="dynamic",
+            type="string",
+            required=required,
+            source=f"$.{name}",
+        )
+        for name in names
+    ]
+
+
+def test_exact_binding_accepts_semantic_alias_with_equal_value():
+    report = assess_coverage(
+        coverage_analysis("access_decision", "denied"),
+        ParserResult(ok=True, captures={"action": "denied"}),
+        coverage_schema(["action"]),
+        [],
+        "denied",
+        [CoverageBinding(
+            observed_name="access_decision",
+            record_fields=["action"],
+            relation="exact",
+            reason="Both names denote the access-control verdict",
+        )],
+    )
+    assert report.ok, report.model_dump_json()
+    assert report.covered_fields == ["action"]
+
+
+def test_binding_value_mismatch_and_required_mismatch_are_rejected():
+    binding = CoverageBinding(
+        observed_name="access_decision",
+        record_fields=["action"],
+        relation="exact",
+        reason="Both names denote the access-control verdict",
+    )
+    mismatch = assess_coverage(
+        coverage_analysis("access_decision", "denied"),
+        ParserResult(ok=True, captures={"action": "permitted"}),
+        coverage_schema(["action"]),
+        [],
+        "denied",
+        [binding],
+    )
+    assert not mismatch.ok
+    assert "binding_value_mismatch" in {issue.code for issue in mismatch.issues}
+    optional = assess_coverage(
+        coverage_analysis("access_decision", "denied"),
+        ParserResult(ok=True, captures={"action": "denied"}),
+        coverage_schema(["action"], required=False),
+        [],
+        "denied",
+        [binding],
+    )
+    assert not optional.ok
+    assert "required_output_contract_mismatch" in {issue.code for issue in optional.issues}
+
+
+def test_contains_and_decomposition_require_all_actual_components():
+    contains = assess_coverage(
+        coverage_analysis("asa_event_token", "%ASA-4-106100"),
+        ParserResult(ok=True, captures={"asa_message_id": "106100"}),
+        coverage_schema(["asa_message_id"]),
+        [],
+        "%ASA-4-106100",
+        [CoverageBinding(
+            observed_name="asa_event_token",
+            record_fields=["asa_message_id"],
+            relation="contains",
+            reason="The message identifier is an explicit component of the event token",
+        )],
+    )
+    assert contains.ok, contains.model_dump_json()
+    analysis = coverage_analysis("hash_pair", "[0x6921d058, 0x00000000]")
+    schema = coverage_schema(["first_hash", "second_hash"])
+    binding = CoverageBinding(
+        observed_name="hash_pair",
+        record_fields=["first_hash", "second_hash"],
+        relation="decomposes",
+        reason="The parser materializes both hash components separately",
+    )
+    decomposed = assess_coverage(
+        analysis,
+        ParserResult(ok=True, captures={
+            "first_hash": "0x6921d058",
+            "second_hash": "0x00000000",
+        }),
+        schema,
+        [],
+        "[0x6921d058, 0x00000000]",
+        [binding],
+    )
+    assert decomposed.ok, decomposed.model_dump_json()
+    missing_component = assess_coverage(
+        analysis,
+        ParserResult(ok=True, captures={
+            "first_hash": "0x6921d058",
+            "second_hash": "0xffffffff",
+        }),
+        schema,
+        [],
+        "[0x6921d058, 0x00000000]",
+        [binding],
+    )
+    assert not missing_component.ok
+    assert "binding_value_mismatch" in {issue.code for issue in missing_component.issues}
+
+
+def test_decomposition_rejects_identical_repeated_actual_values():
+    report = assess_coverage(
+        coverage_analysis("port_pair", "80,80"),
+        ParserResult(ok=True, captures={"source_port": "80", "destination_port": "80"}),
+        coverage_schema(["source_port", "destination_port"]),
+        [],
+        "80,80",
+        [CoverageBinding(
+            observed_name="port_pair",
+            record_fields=["source_port", "destination_port"],
+            relation="decomposes",
+            reason="Two equal values have no independent positional evidence",
+        )],
+    )
+    assert not report.ok
+    assert "binding_ambiguous_values" in {issue.code for issue in report.issues}

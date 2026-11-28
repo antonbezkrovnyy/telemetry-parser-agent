@@ -76,11 +76,18 @@ ValueOccurrence содержит неотрицательные `start/end`, п�
 - `parser_result: ParserResult` — фактический результат;
 - `coverage: CoverageReport` — покрытые поля и CoverageIssue;
 - `record: dict[str,str]` — materialized captures, raw и static equals;
-- `issues: list[str]` — ошибки схемы, ограничений, residual и coverage.
+- `validation_issues: list[str]` — только ошибки parser execution, схемы, ограничений и residual;
+- `issues: list[str]` — validation_issues плюс сообщения CoverageIssue.
+
+### `CoverageBinding` и `CoverageBindingPlan`
+
+`CoverageBinding` связывает `observed_name` с непустым `record_fields`, явным `relation=exact|contains|decomposes` и текстовым `reason`. Exact/contains требуют одно поле, decomposes — минимум два. Plan содержит только список `bindings` и является ответом модели `coverage.bind`, а не доказательством сам по себе.
 
 ### `CoverageReport` и `CoverageIssue`
 
-CoverageReport содержит `ok`, `covered_fields`, `issues`. CoverageIssue содержит стабильный `code`, `message`, optional `field` и `evidence_value`. Типичные коды: `observed_field_not_declared`, `required_output_contract_mismatch`, `uncovered_observed_field`.
+CoverageReport содержит `ok`, фактические materialized `covered_fields`, `issues` и предложенные `bindings`. CoverageIssue содержит стабильный `code`, `message`, optional `field` и `evidence_value`. Прямые коды: `observed_field_not_declared`, `required_output_contract_mismatch`, `uncovered_observed_field`. Binding-коды: `binding_unknown_observed_value`, `binding_not_applicable`, `binding_arity_mismatch`, `binding_field_not_declared`, `binding_field_reused`, `binding_redundant_exact_match`, `binding_ambiguous_values`, `binding_value_mismatch`, `duplicate_coverage_binding`.
+
+Runner требует exact equality, наличие компонента для contains и всех различных непустых компонентов для decomposes. Required observed value нельзя связать с optional record field; одно record field не может доказывать несколько observed values. Bindings повторно применяются в verification.reuse и сохраняются внутри VerificationReport в evidence ledger.
 
 ## Решение
 

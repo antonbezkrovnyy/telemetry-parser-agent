@@ -4,7 +4,7 @@
 
 ## Назначение
 
-Детерминированно выбрать одну из пяти веток по интерпретации и фактическим результатам существующих парсеров. LLM и tools на этом этапе не используются.
+Детерминированно выбрать одну из пяти веток по интерпретации и фактическим результатам существующих парсеров. LLM и tools на этом этапе не используются. Перед decision workflow при необходимости вызывает [coverage.bind](03a-coverage.md): разные analysis/parser имена могут быть связаны только после проверки фактических record values.
 
 ## Вход и выход
 
@@ -27,17 +27,13 @@ matched = [item for item in evidence if item.matched]
 families = {item.candidate.family_id for item in matched}
 ```
 
-Если совпало более одной Family, выбрасывается:
-
-```text
-StageError(stage=decision, code=ambiguous_family)
-```
+Если совпало более одной Family, возвращается `kind=unknown` с причиной `Multiple families accepted the same record; manual disambiguation is required`. Это легитимная неоднозначность исследования, а не poison-record исключение.
 
 Совпадение нескольких ревизий одной Family не считается ambiguous. Выбирается первый matched в порядке evidence.
 
 ### 2. `reuse`
 
-Если есть matched, возвращается kind=`reuse`, family_id/revision первого matched. Baseline не задаётся. Workflow переходит сразу к `acceptance.reuse`.
+Если есть matched, возвращается kind=`reuse`, family_id/revision первого matched. Baseline не задаётся. Workflow передаёт CoverageReport выбранного evidence в `verification.reuse`, затем выполняет independent review и только после accepted вызывает `acceptance.reuse`.
 
 ### 3. Нет evidence → `new_family`
 
@@ -76,7 +72,7 @@ candidate.candidate.family_id in interpretation.identifiers
 
 | Kind | family/revision | baseline | Следующий этап |
 |---|---|---|---|
-| `reuse` | Выбранной ревизии | null | `acceptance.reuse` |
+| `reuse` | Выбранной ревизии | null | `verification.reuse` → review → `acceptance.reuse` |
 | `unknown` | null | null | `acceptance.unknown` |
 | `new_family` | null | null | `specification.run` |
 | `new_variant` | Существующей Family | CandidateReference | `registry.baseline` → specification |
@@ -84,7 +80,7 @@ candidate.candidate.family_id in interpretation.identifiers
 
 ## Ошибки и ограничения
 
-- `ambiguous_family` — исключение activity; Temporal может повторить его с теми же входами, но без изменения evidence результат останется неоднозначным.
+- Совпадение нескольких Family возвращает `unknown` и сохраняет feedback через acceptance.unknown; Temporal retry для такой легитимной неоднозначности не выполняется.
 - Правила используют family_id как возможный event identifier; отдельного сопоставления msg_id с family_id в контракте нет.
 - При нескольких несовпавших кандидатах не выбирается «лучший partial»: результатом обычно является `new_family`.
 - Пустой `failed_layer` и отсутствие captures не дают основания для расширения.

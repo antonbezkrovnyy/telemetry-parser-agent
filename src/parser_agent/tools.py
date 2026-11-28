@@ -435,7 +435,7 @@ def _save_grok_tool(registry: Registry):
 
 
 def tools_for_stage(
-    stage: Literal["interpretation", "specification", "construction", "review"],
+    stage: Literal["interpretation", "specification", "construction", "coverage", "review"],
     registry: Registry,
 ) -> list:
     registry_tools = _registry_tools(registry)
@@ -456,6 +456,19 @@ def tools_for_stage(
         return [probe_format, report_feedback]
     if stage == "specification":
         return [*shared, execute_grok, execute_grok_parser, validate_grok_result]
+    if stage == "coverage":
+        registry_by_name = {tool.name: tool for tool in registry_tools}
+        return [
+            locate_value,
+            execute_grok,
+            execute_grok_parser,
+            validate_grok_result,
+            execute_pipeline_parser,
+            validate_pipeline_result,
+            *(registry_by_name[name] for name in (
+                "get_parser_family", "get_parser_research"
+            )),
+        ]
     if stage == "review":
         registry_by_name = {tool.name: tool for tool in registry_tools}
         return [

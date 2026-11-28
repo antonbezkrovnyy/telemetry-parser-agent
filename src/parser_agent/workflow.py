@@ -62,7 +62,7 @@ class ParserAgentWorkflow:
         review = None
 
         if decision.kind == "reuse":
-            request, review = await self._review_reuse(observation, analysis, decision)
+            request, review = await self._review_reuse(observation, analysis, decision, evidence)
             if review.accepted:
                 return await self._accept_reuse(decision, request)
             decision = await self._execute(
@@ -88,7 +88,7 @@ class ParserAgentWorkflow:
                     return await self._accept_unknown(observation, analysis, decision)
                 baseline = await self._load_baseline(decision)
                 if decision.kind == "reuse":
-                    request, review = await self._review_reuse(observation, analysis, decision)
+                    request, review = await self._review_reuse(observation, analysis, decision, evidence)
                     if review.accepted:
                         return await self._accept_reuse(decision, request)
                     decision = await self._execute(
@@ -195,6 +195,14 @@ class ParserAgentWorkflow:
         evidence = await self._execute(
             "execution.run", [observation, analysis, candidates], list[CandidateEvidence]
         )
+        bound_evidence = []
+        for item in evidence:
+            if item.parser_result.ok and not item.validation_issues and not item.coverage.ok:
+                item = await self._model_execute(
+                    "coverage.bind", [observation, analysis, item], CandidateEvidence
+                )
+            bound_evidence.append(item)
+        evidence = bound_evidence
         decision = await self._execute(
             "decision.run", [observation, analysis, evidence], ResearchDecision
         )
@@ -210,10 +218,25 @@ class ParserAgentWorkflow:
         observation: RawObservation,
         analysis: InitialInterpretation,
         decision: ResearchDecision,
+        evidence: list[CandidateEvidence],
     ) -> tuple[ReviewRequest, ReviewReport]:
         reference = self._reference(decision)
+        selected = next((
+            item for item in evidence
+            if item.matched
+            and item.candidate.family_id == reference.family_id
+            and item.candidate.revision == reference.revision
+        ), None)
+        if selected is None:
+            raise StageFailure(StageError(
+                stage="workflow",
+                code="missing_reuse_coverage",
+                message="Reuse requires coverage evidence for the selected revision",
+            ))
         request = await self._execute(
-            "verification.reuse", [observation, analysis, reference], ReviewRequest
+            "verification.reuse",
+            [observation, analysis, reference, selected.coverage],
+            ReviewRequest,
         )
         review = await self._model_execute("review.run", [request], ReviewReport)
         return request, review

@@ -2,7 +2,7 @@
 
 Это разбор фактически выполненной цепочки на настоящей LLM и Docker Temporal. Все перечисленные JSON-файлы существуют в `output/`. Это не scripted model и не предполагаемый пример.
 
-Пример является историческим снимком реального запуска. Последующие security/reliability fixes не меняют JSON-схемы результатов, но меняют сетевые defaults и failure handling; новый полный rerun после них отдельно не выполнялся.
+Пример является историческим снимком реального **создания** первой ревизии. Последующие security/reliability fixes меняют сетевые defaults и failure handling. Semantic coverage binding добавил `CandidateEvidence.validation_issues` и `CoverageReport.bindings`; этих полей нет в старых JSON-файлах создания с пустым CandidateSet. Актуальный контракт и реальный reuse путь описаны в [coverage.bind](stages/03a-coverage.md) и [аудите](migration-audit.md).
 
 ## Исходная запись
 

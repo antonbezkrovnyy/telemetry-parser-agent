@@ -18,35 +18,35 @@
 
 `●` — инструмент доступен этапу. `◐` — доступен только при `PARSER_AGENT_ENABLE_WEB_SEARCH=true`.
 
-| Инструмент | Интерпретация | Спецификация | Конструирование |
-|---|:---:|:---:|:---:|
-| `current_time` | — | ● | ● |
-| `duckduckgo_search` | — | ◐ | ◐ |
-| `searxng_search` | — | ◐ | ◐ |
-| `locate_value` | — | ● | ● |
-| `probe_format` | ● | ● | ● |
-| `try_parse` | — | ● | ● |
-| `semantic_search_parser_families` | — | ● | ● |
-| `semantic_search_parsers` | — | ● | ● |
-| `get_grok_pattern` | — | ● | ● |
-| `search_grok_patterns` | — | ● | ● |
-| `semantic_search_grok_patterns` | — | ● | ● |
-| `list_open_feedback` | — | ● | ● |
-| `get_feedback` | — | ● | ● |
-| `save_grok_pattern` | — | — | ● |
-| `list_parser_families` | — | ● | ● |
-| `get_parser_family` | — | ● | ● |
-| `get_parser_research` | — | ● | ● |
-| `report_feedback` | ● | ● | ● |
-| `execute_grok` | — | ● | ● |
-| `execute_grok_parser` | — | ● | ● |
-| `validate_grok_result` | — | ● | ● |
-| `evaluate_candidate` | — | — | ● |
-| `execute_pipeline_parser` | — | — | ● |
-| `validate_pipeline_result` | — | — | ● |
-| `evaluate_pipeline_candidate` | — | — | ● |
+| Инструмент | Интерпретация | Спецификация | Конструирование | Coverage | Review |
+|---|:---:|:---:|:---:|:---:|:---:|
+| `current_time` | — | ● | ● | — | — |
+| `duckduckgo_search` | — | ◐ | ◐ | — | — |
+| `searxng_search` | — | ◐ | ◐ | — | — |
+| `locate_value` | — | ● | ● | ● | ● |
+| `probe_format` | ● | ● | ● | — | — |
+| `try_parse` | — | ● | ● | — | — |
+| `semantic_search_parser_families` | — | ● | ● | — | — |
+| `semantic_search_parsers` | — | ● | ● | — | — |
+| `get_grok_pattern` | — | ● | ● | — | ● |
+| `search_grok_patterns` | — | ● | ● | — | — |
+| `semantic_search_grok_patterns` | — | ● | ● | — | — |
+| `list_open_feedback` | — | ● | ● | — | — |
+| `get_feedback` | — | ● | ● | — | — |
+| `save_grok_pattern` | — | — | ● | — | — |
+| `list_parser_families` | — | ● | ● | — | — |
+| `get_parser_family` | — | ● | ● | ● | ● |
+| `get_parser_research` | — | ● | ● | ● | ● |
+| `report_feedback` | ● | ● | ● | — | — |
+| `execute_grok` | — | ● | ● | ● | ● |
+| `execute_grok_parser` | — | ● | ● | ● | ● |
+| `validate_grok_result` | — | ● | ● | ● | ● |
+| `evaluate_candidate` | — | — | ● | — | ● |
+| `execute_pipeline_parser` | — | — | ● | ● | ● |
+| `validate_pipeline_result` | — | — | ● | ● | ● |
+| `evaluate_pipeline_candidate` | — | — | ● | — | ● |
 
-Инструмента сохранения Family у модели нет. Запись возможна через `report_feedback` на всех модельных этапах и `save_grok_pattern` только в конструировании.
+Инструмента сохранения Family у модели нет. `report_feedback` доступен interpretation/specification/construction, а `save_grok_pattern` только construction. Coverage и review ничего не сохраняют и не имеют web/открытого поиска.
 
 ## Общие инструменты
 
@@ -315,6 +315,10 @@ evaluate_pipeline_candidate(
 ```
 
 Проверяет pipeline на всех observations и optional baseline. Если baseline имеет другой kind, результат неуспешен.
+
+## Семантический coverage binding
+
+`tools_for_stage("coverage", registry)` выдаёт 8 focused tools: `locate_value`, `execute_grok`, `execute_grok_parser`, `validate_grok_result`, `execute_pipeline_parser`, `validate_pipeline_result`, `get_parser_family`, `get_parser_research`. Модель получает один CandidateEvidence и может воспроизвести parser, но не меняет schema и не сохраняет результат. CoverageBindingPlan проверяется runner по materialized record. Подробный порядок: [coverage.bind](stages/03a-coverage.md).
 
 ## Независимый reviewer
 

@@ -74,6 +74,24 @@ def test_interpretation_has_only_probe_and_feedback_tools(tmp_path):
         registry.close()
 
 
+def test_coverage_binding_has_only_focused_read_and_execution_tools(tmp_path):
+    registry = Registry(tmp_path / "registry.db")
+    try:
+        tools = tools_for_stage("coverage", registry)
+        assert {tool.name for tool in tools} == {
+            "locate_value",
+            "execute_grok",
+            "execute_grok_parser",
+            "validate_grok_result",
+            "execute_pipeline_parser",
+            "validate_pipeline_result",
+            "get_parser_family",
+            "get_parser_research",
+        }
+    finally:
+        registry.close()
+
+
 def test_web_search_is_disabled_by_default_and_requires_opt_in(tmp_path, monkeypatch):
     registry = Registry(tmp_path / "registry.db")
     try:

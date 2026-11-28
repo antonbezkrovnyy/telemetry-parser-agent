@@ -11,6 +11,7 @@
 ## Ключевые гарантии
 
 - `residual=""` недостаточно для reuse: проверяются observed values и output contract.
+- Разные имена analysis/parser не запрещают reuse: `coverage.bind` предлагает semantic bindings, а код проверяет фактические record values; reviewer перепроверяет смысл.
 - LLM не вычисляет offsets; их получает детерминированный поиск и regex execution.
 - Имена parser-полей capture-safe: `[A-Za-z_][A-Za-z0-9_]*`; dotted taxonomy и `@field` запрещены до отдельного mapping.
 - Reuse и новый кандидат проходят отдельный reviewer ReAct-агент.
@@ -100,7 +101,7 @@ uv run parser-agent-stage decision.run \
   --output output/decision.json
 ```
 
-Все 17 activities доступны через `StageWorkflow`. Input — JSON-объект с именами аргументов; output — чистый JSON результата, пригодный для входа следующего этапа. При ошибке существующий output не перезаписывается. Полное руководство: [docs/stage-runner.md](docs/stage-runner.md).
+Все 18 activities доступны через `StageWorkflow`. Input — JSON-объект с именами аргументов; output — чистый JSON результата, пригодный для входа следующего этапа. При ошибке существующий output не перезаписывается. Полное руководство: [docs/stage-runner.md](docs/stage-runner.md).
 
 ### 7. Остановка
 
@@ -113,12 +114,14 @@ docker compose down
 ## Workflow
 
 ```text
-interpretation → search → execution → decision
-                                   ├─ unknown → acceptance.unknown
-                                   ├─ reuse → verification.reuse → review → acceptance.reuse
-                                   └─ изменение → baseline → specification → construction
-                                                        → verification → review
-                                                        → classify diff → revision → save → create
+interpretation → search → execution → coverage.bind* → decision
+                                                      ├─ unknown → acceptance.unknown
+                                                      ├─ reuse → verification.reuse → review → acceptance.reuse
+                                                      └─ изменение → baseline → specification → construction
+                                                                           → verification → review
+                                                                           → classify diff → revision → save → create
+
+* Только для успешно исполненного и валидного кандидата с coverage issues.
 ```
 
 Verification/review могут вернуть работу в analysis, specification или construction. Максимум три repair iterations и восемь модельных invocations на workflow. Temporal отдельно применяет три attempts на activity.
@@ -128,6 +131,7 @@ Verification/review могут вернуть работу в analysis, specific
 | Этап | Назначение и tools |
 |---|---|
 | Analysis (2) | Только необязательный `probe_format` и `report_feedback`; offsets вычисляет runner после ответа модели. |
+| Coverage binding (8) | Только focused read/execute tools для одного кандидата; без web, поиска и сохранения. |
 | Specification (18 по умолчанию, 19 с web) | Registry/format/Grok reads; web только opt-in. |
 | Construction (23 по умолчанию, 24 с web) | Все Grok/pipeline execute/validate/evaluate, baseline/registry reads, `save_grok_pattern`. |
 | Review (11) | `locate_value`, три точных read tools и все execute/evaluate tools; без поиска, web и сохранения. |
@@ -174,6 +178,8 @@ uv run pytest -q
 - reviewer отклоняет неполный reuse и отправляет в analysis;
 - полный ASA создаёт новую ревизию;
 - reuse с другими IP/ports дополняет evidence ledger;
+- semantic alias проходит coverage.bind + verification.reuse + review; value/required mismatch отклоняются;
+- contains/decomposes требуют фактических компонентов; одинаковые repeated values не доказывают несколько полей;
 - TCP/UDP → ICMP проходит regression и классифицируется `extend_layer`;
 - schema change → `new_variant`;
 - optional-поле доказывается хотя бы одним observation, но не требуется в каждом RAW;
@@ -203,7 +209,8 @@ uv run pytest -q
 | `src/parser_agent/activities/__init__.py` | Экспорт activity classes. |
 | `activities/interpretation.py` | Evidence analysis и подтверждение observed values. |
 | `activities/search.py` | Candidate search и fallback. |
-| `activities/execution.py` | Фактическое исполнение и coverage существующих кандидатов. |
+| `activities/execution.py` | Фактическое исполнение и прямой name/value coverage существующих кандидатов. |
+| `activities/coverage.py` | Модельный CoverageBindingPlan для одного кандидата, focused tools и детерминированная проверка bindings. |
 | `activities/decision.py` | Предварительное решение, перевод rejected reuse и финальная diff-классификация. |
 | `activities/specification.py` | Semantic/output specification и её semantic validation. |
 | `activities/construction.py` | ReAct-конструирование и самопроверка кандидата. |

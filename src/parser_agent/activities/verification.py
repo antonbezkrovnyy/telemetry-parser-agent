@@ -2,6 +2,7 @@ from temporalio import activity
 
 from parser_agent.contracts import (
     CandidateReference,
+    CoverageReport,
     InitialInterpretation,
     Observation,
     ParserBaseline,
@@ -49,20 +50,16 @@ class VerificationActivity:
         observation: RawObservation,
         analysis: InitialInterpretation,
         reference: CandidateReference,
+        coverage: CoverageReport | None = None,
     ) -> ReviewRequest:
         record = self.registry.get(reference.family_id, reference.revision)
         if record is None:
             raise ValueError("revision_not_found")
         parser = ParserDefinition.model_validate(record["parser"])
         specification = SemanticSpecification.model_validate(record["specification"])
-        expected = {
-            item.proposed_name: item.value
-            for item in analysis.observed_values
-            if item.confidence == "observed" and item.parser_requirement in {"required_output", "optional_output"}
-        }
         candidate = ParserCandidate(
             parser=parser,
-            observations=[Observation(raw=observation.raw, expected=expected)],
+            observations=[Observation(raw=observation.raw)],
             family_description=record["family_description"],
             parser_description=record["parser_description"],
         )
@@ -72,6 +69,7 @@ class VerificationActivity:
             candidate.observations,
             analysis=analysis,
             analysis_raw=observation.raw,
+            coverage_bindings=coverage.bindings if coverage is not None else None,
         )
         return ReviewRequest(
             observation=observation,

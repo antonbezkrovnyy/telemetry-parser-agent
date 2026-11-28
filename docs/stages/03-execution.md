@@ -11,6 +11,7 @@
 ```python
 ExecutionActivity(registry).run(
     observation: RawObservation,
+    interpretation: InitialInterpretation,
     candidates: CandidateSet,
 ) -> list[CandidateEvidence]
 ```
@@ -49,7 +50,9 @@ ExecutionActivity(registry).run(
 - `equals`, `allowed_when`, `required_when`;
 - пустой residual.
 
-`CandidateEvidence.issues` содержит перечень проблем. Само наличие captures при неуспехе важно для последующего `extend_layer`.
+`CandidateEvidence.validation_issues` содержит только parser/schema/constraints/residual ошибки. `issues` объединяет их с coverage messages. Разделение не даёт coverage.bind маскировать parser failure. Само наличие captures при неуспехе важно для последующего `extend_layer`.
+
+Если parser и validation успешны, но coverage неуспешен, workflow вызывает [coverage.bind](03a-coverage.md) до decision.
 
 ## Побочные эффекты и повторы
 

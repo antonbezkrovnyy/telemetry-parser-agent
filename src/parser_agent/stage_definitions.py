@@ -7,6 +7,7 @@ from parser_agent.contracts import (
     CandidateEvidence,
     CandidateReference,
     CandidateSet,
+    CoverageReport,
     InitialInterpretation,
     ParserBaseline,
     ParserCandidate,
@@ -77,6 +78,11 @@ STAGES = {
             argument("interpretation", InitialInterpretation),
             argument("candidates", CandidateSet),
         ), list[CandidateEvidence]),
+        StageDefinition("coverage.bind", (
+            argument("observation", RawObservation),
+            argument("interpretation", InitialInterpretation),
+            argument("evidence", CandidateEvidence),
+        ), CandidateEvidence),
         StageDefinition("decision.run", (
             argument("observation", RawObservation),
             argument("interpretation", InitialInterpretation),
@@ -120,6 +126,7 @@ STAGES = {
             argument("observation", RawObservation),
             argument("analysis", InitialInterpretation),
             argument("reference", CandidateReference),
+            argument("coverage", CoverageReport | None, True),
         ), ReviewRequest),
         StageDefinition("review.run", (
             argument("request", ReviewRequest),

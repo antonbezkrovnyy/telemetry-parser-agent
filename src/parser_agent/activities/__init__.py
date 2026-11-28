@@ -1,5 +1,6 @@
 from parser_agent.activities.acceptance import AcceptanceActivity
 from parser_agent.activities.construction import ConstructionActivity
+from parser_agent.activities.coverage import CoverageActivity
 from parser_agent.activities.decision import DecisionActivity
 from parser_agent.activities.execution import ExecutionActivity
 from parser_agent.activities.interpretation import InterpretationActivity
@@ -13,6 +14,7 @@ from parser_agent.activities.verification import VerificationActivity
 __all__ = [
     "AcceptanceActivity",
     "ConstructionActivity",
+    "CoverageActivity",
     "DecisionActivity",
     "ExecutionActivity",
     "InterpretationActivity",

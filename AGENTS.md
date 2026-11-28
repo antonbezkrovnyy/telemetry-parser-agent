@@ -39,10 +39,11 @@ docker compose down
 - Глобальный `grok_patterns` registry, полные описания/examples, поиск и semantic index являются обязательной частью parser-агента. Не заменяйте их только вложенными в Family regex без глобальной записи.
 - Независимая проверка включает dynamic source paths, `validate_patterns` и конфликты глобальных Grok definitions. Ошибки source исправляются в specification runner, а не в неизменяющем спецификацию конструкторе.
 - Модельные этапы используют `create_agent`, native tool calls, `streaming=True` и `handle_tool_errors`. Не заменяйте это одноразовым structured output: модель обязана получать фактические результаты инструментов и исправлять кандидат.
-- Набор tools выдаётся через `tools_for_stage` отдельно для interpretation/specification/construction. Новый инструмент должен иметь типизированные аргументы, понятное назначение и логирование без аргументов/raw.
+- Набор tools выдаётся через `tools_for_stage` отдельно для interpretation/specification/construction/coverage/review. Новый инструмент должен иметь типизированные аргументы, понятное назначение и логирование без аргументов/raw.
 - LangChain ограничен 30 шагами на модельный этап и 12 на focused review; невалидный финальный JSON имеет три попытки. GraphRecursionError преобразуется в non-retryable ApplicationError. Не делайте эти контуры бесконечными и не выдавайте reviewer открытые search/web tools.
 - Не обходите проверку кандидата и не сохраняйте `verification.ok=false` как обычную ревизию.
 - `matched` и сохранение требуют исполнения, output contract, observed coverage и independent review. Пустой residual не доказывает полноту.
+- При разных analysis/parser именах `coverage.bind` только предлагает CoverageBinding; runner проверяет exact/contains/decomposes по materialized record. Нельзя принимать binding по одному совпадающему value, повторно использовать одно record field, закрывать required mismatch или терять bindings при verification.reuse.
 - LLM не вычисляет offsets. На первом этапе runner вызывает string search после ответа; модель не вызывает locate_value. Повторные вхождения отмечаются на ObservedValue, без произвольного выбора.
 - `interpretation.run` имеет только `probe_format` и `report_feedback`. Запрещены Grok/try_parse/registry/web/current_time; первый этап должен завершать evidence analysis без открытого исследования.
 - RecordField.name и ObservedValue.proposed_name обязаны быть capture-safe `[A-Za-z_][A-Za-z0-9_]*`. Не используйте dotted taxonomy/@field в parser; это ответственность последующего mapping.
@@ -75,7 +76,7 @@ docker compose down
 - activity: до трёх попыток, `start_to_close_timeout` 180 секунд;
 - повтор activity использует те же входы и не является возвратом на предыдущий этап;
 - `verification.ok=false` возвращает предыдущего кандидата и `VerificationReport` в `construction.run`;
-- разрешены три repair iterations construction/verification/review и не более восьми model activity invocations на workflow; после исчерпания ревизия не сохраняется;
+- разрешены три repair iterations construction/verification/review и не более восьми model activity invocations на workflow, включая coverage.bind; после исчерпания ревизия не сохраняется;
 - issues направляются владельцу: analysis, specification или parser; deterministic specification coverage issues не отправляются в бесполезный parser-only цикл;
 - не увеличивайте и не удаляйте лимит без отдельного требования; каждая итерация должна оставаться отдельной Temporal activity и отображаться в истории;
 - финальный независимый `verification.run` обязателен даже после успешной самопроверки модели через tools;
@@ -88,9 +89,10 @@ docker compose down
 1. Первая запись создаёт ревизию и возвращает `created`.
 2. Та же запись возвращает `reused`, ту же ревизию и эквивалентный `Response`.
 3. Проверьте количество строк в `parser_families` и `research_results`.
-4. При использовании embeddings проверьте `semantic_embeddings`.
-5. Для цикла исправлений проверьте, что следующий конструктор получил предыдущего кандидата и `VerificationReport`, а `repair_iteration` увеличился.
-6. После проверки остановите созданные worker/Temporal и удалите временные БД, если они не нужны пользователю.
+4. Для alias-analysis проверьте `coverage.bind`, повторное применение bindings в `verification.reuse`, accepted review и сохранение bindings в `parser_evidence.coverage_json`.
+5. При использовании embeddings проверьте `semantic_embeddings`.
+6. Для цикла исправлений проверьте, что следующий конструктор получил предыдущего кандидата и `VerificationReport`, а `repair_iteration` увеличился.
+7. После проверки остановите созданные worker/Temporal и удалите временные БД, если они не нужны пользователю.
 
 Автоматические тесты находятся в `tests/` и обязательны при изменении evaluation/workflow. Запускайте `uv run pytest -q`. Тесты Temporal используют test server и fake agent factory; внешняя LLM проверяется отдельным реальным сценарием. При изменении coverage добавляйте регрессионный сценарий, а не только unit-проверку компиляции.
 

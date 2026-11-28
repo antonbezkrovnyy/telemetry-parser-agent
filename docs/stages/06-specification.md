@@ -22,7 +22,7 @@ HumanMessage содержит эти пять объектов в указанн
 
 ## Набор из 18 tools по умолчанию (19 при web opt-in)
 
-Все 17 analysis tools плюс `execute_grok_parser` и `validate_grok_result`. Сохранение недоступно.
+18 tools по умолчанию: 15 shared registry/format/read tools плюс `execute_grok`, `execute_grok_parser` и `validate_grok_result`; при web opt-in — 19. Сохранение недоступно.
 
 ## Фактический системный промпт
 

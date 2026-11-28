@@ -18,7 +18,7 @@
 
 1. **Temporal workflow** — детерминированный порядок, ветвления, лимиты и repair routing.
 2. **Activities** — БД, сеть, модель, Grok/pipeline и другие побочные эффекты.
-3. **ReAct agents** — analysis, specification, construction и независимый review с native tools.
+3. **ReAct agents** — analysis, semantic coverage binding, specification, construction и независимый review с native tools.
 4. **Детерминированная evaluation** — offsets, materialized record, coverage, constraints, diff и evidence.
 
 Workflow не выполняет I/O напрямую. Все activities синхронные и работают через ThreadPoolExecutor. Worker использует Pydantic converter и ActivityLoggingInterceptor.
@@ -29,7 +29,10 @@ Workflow не выполняет I/O напрямую. Все activities син�
 flowchart TD
     A[interpretation.run] --> S[search.run]
     S --> E[execution.run]
-    E --> D[decision.run]
+    E --> CB{coverage issues без validation errors?}
+    CB -->|да| CBA[coverage.bind]
+    CB -->|нет| D[decision.run]
+    CBA --> D
     D -->|unknown| U[acceptance.unknown]
     D -->|reuse| VR[verification.reuse]
     VR --> RR[review.run]
@@ -75,12 +78,15 @@ Runner отклоняет observed value, которого нет в RAW. Пос
 - ParserResult;
 - materialized record;
 - CoverageReport;
+- validation_issues отдельно от coverage issues;
 - matched;
-- issues.
+- объединённые issues.
 
 Materialized record включает captures, RAW и static `equals`. Dynamic-поле должно происходить из capture. Static-поле без capture допустимо только с equals. Internal captures — это source следующего Grok-слоя или pipeline-стадии; остальные captures обязаны быть в record_schema.
 
-Coverage сравнивает observed values с record. При отсутствии объявления/материализации кандидат не может быть reuse, даже если catch-all оставил пустой residual.
+Сначала coverage сравнивает same-named observed values с record. При coverage issues, но успешном parser/output validation вызывается `coverage.bind`: модель предлагает exact/contains/decomposes связи, а runner проверяет фактические значения, schema и required. Одно record field не доказывает несколько observed values; decomposition требует всех различных компонентов. При parser failure или validation issues binding не вызывается.
+
+Без доказанного покрытия кандидат не может быть reuse, даже если catch-all оставил пустой residual. При reuse bindings передаются в verification.reuse, заново проверяются после исполнения и попадают reviewer в VerificationReport.
 
 ## Два решения на разных фазах
 
@@ -116,7 +122,7 @@ ReviewIssue.area направляет следующую итерацию:
 - LangChain recursion: 30 на один agent invocation;
 - финальный JSON: 3 ответа;
 - repair: 3 итерации construction/verification/review;
-- общий budget: 8 модельных activity invocations на workflow.
+- общий budget: 8 модельных activity invocations на workflow, включая coverage.bind.
 
 Превышение лимитов не создаёт ревизию. Ошибки Temporal/инфраструктуры не следует путать со штатным `ok=false`.
 

@@ -13,7 +13,7 @@ docker compose up -d
 uv run parser-agent-worker
 ```
 
-Worker регистрирует одновременно `ParserAgentWorkflow` и `StageWorkflow`, а также все 17 activities. Клиент и worker должны использовать одинаковые `TEMPORAL_ADDRESS`, namespace и task queue из `.env`.
+Worker регистрирует одновременно `ParserAgentWorkflow` и `StageWorkflow`, а также все 18 activities. Клиент и worker должны использовать одинаковые `TEMPORAL_ADDRESS`, namespace и task queue из `.env`.
 
 ## Команда
 
@@ -99,7 +99,8 @@ Output специально является чистым объектом ре�
 Аналогично:
 
 - output search → аргумент `candidates` для execution;
-- output execution → аргумент `evidence` для decision;
+- один элемент output execution → аргумент `evidence` для coverage.bind при coverage issues; его output → список evidence для decision;
+- при отсутствии binding output execution напрямую → аргумент `evidence` для decision;
 - output decision → аргумент `decision` для specification;
 - output specification → аргумент `specification` для construction/verification;
 - output construction → `candidate` для verification;
@@ -118,6 +119,7 @@ Output специально является чистым объектом ре�
 | `interpretation.run` | `observation`; optional `previous_analysis`, `review` | InitialInterpretation |
 | `search.run` | `observation`, `interpretation` | CandidateSet |
 | `execution.run` | `observation`, `interpretation`, `candidates` | array CandidateEvidence |
+| `coverage.bind` | `observation`, `interpretation`, `evidence` (один CandidateEvidence) | CandidateEvidence |
 | `decision.run` | `observation`, `interpretation`, `evidence` | ResearchDecision |
 | `decision.from_reuse_review` | `request`, `review` | ResearchDecision |
 | `decision.classify` | `decision`, `candidate`, `specification`; optional `baseline` | ResearchDecision |
@@ -125,7 +127,7 @@ Output специально является чистым объектом ре�
 | `specification.run` | `observation`, `interpretation`, `decision`; optional `previous_specification`, `review` | SemanticSpecification |
 | `construction.run` | `observation`, `analysis`, `specification`, `decision`; optional `baseline`, `previous_candidate`, `previous_verification`, `review` | ParserCandidate |
 | `verification.run` | `observation`, `analysis`, `candidate`, `specification`; optional `baseline` | VerificationReport |
-| `verification.reuse` | `observation`, `analysis`, `reference` | ReviewRequest |
+| `verification.reuse` | `observation`, `analysis`, `reference`; optional `coverage` с bindings выбранного кандидата | ReviewRequest |
 | `review.run` | `request` | ReviewReport |
 | `revision.run` | `observation`, `interpretation`, `decision`, `specification`, `candidate`, `verification` | RevisionPlan |
 | `registry.save` | `plan` | StoredRevision |

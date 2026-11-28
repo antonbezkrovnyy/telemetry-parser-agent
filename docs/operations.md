@@ -61,7 +61,7 @@ UI 2.56.4 необходим для Chrome 158+: прежняя CSP `strict-dyna
 1. создаёт `Registry(settings.database)`;
 2. создаёт общий ChatDeepSeek либо принимает injected model;
 3. создаёт activity objects с общим registry/model;
-4. возвращает registry и список из 17 связанных activity-методов.
+4. возвращает registry и список из 18 связанных activity-методов.
 
 Worker получает workflows `[ParserAgentWorkflow, StageWorkflow]`, activities, ThreadPoolExecutor и `ActivityLoggingInterceptor`.
 

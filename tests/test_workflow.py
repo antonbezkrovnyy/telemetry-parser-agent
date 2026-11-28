@@ -1,5 +1,6 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+import json
 from pathlib import Path
 import uuid
 import pytest
@@ -13,6 +14,8 @@ from temporalio.worker import Worker
 from parser_agent.config import Settings
 from parser_agent.contracts import (
     CandidateReference,
+    CoverageBinding,
+    CoverageBindingPlan,
     FamilyDescription,
     GrokLayer,
     GrokPattern,
@@ -203,12 +206,21 @@ class FakeAgent:
         return {"messages": [AIMessage(content=self.response.model_dump_json())]}
 
 
-def fake_factory(initial_analysis, corrected_analysis, spec, new_candidate, reviews):
+def fake_factory(
+    initial_analysis,
+    corrected_analysis,
+    spec,
+    new_candidate,
+    reviews,
+    binding_plan=None,
+):
     review_iter = iter(reviews)
 
     def factory(model, tools, middleware, system_prompt):
         if "independent evidence analysis" in system_prompt:
             return FakeAgent(initial_analysis)
+        if "Resolve observed-value coverage bindings" in system_prompt:
+            return FakeAgent(binding_plan or CoverageBindingPlan())
         if "semantic event specification" in system_prompt:
             return FakeAgent(spec)
         if "Construct an executable parser" in system_prompt:
@@ -338,6 +350,57 @@ def test_accepted_reuse_appends_new_evidence(tmp_path, monkeypatch):
     assert result.status == "reused"
     assert result.revision == 1
     assert registry.evidence_for("asa-4-106100", 1) == [FULL, FULL_SECOND]
+    registry.close()
+
+
+def test_reuse_binds_semantic_alias_and_rechecks_it_before_acceptance(tmp_path, monkeypatch):
+    for name in ("EMBED_API_MODEL", "EMBED_API_BASE_URL", "EMBED_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    registry = Registry(tmp_path / "registry.db")
+    original_values = [
+        observed("msg_id", "106100"), observed("action", "denied"), observed("protocol", "tcp"),
+        observed("src_ip", "131.9.85.43"), observed("src_port", "14015"),
+        observed("dst_ip", "191.189.210.52"), observed("dst_port", "22"), observed("hit_count", "1"),
+    ]
+    aliased_values = [
+        observed("access_decision" if item.proposed_name == "action" else item.proposed_name, item.value)
+        for item in [
+            observed("msg_id", "106100"), observed("action", "denied"), observed("protocol", "tcp"),
+            observed("src_ip", "182.67.171.242"), observed("src_port", "15000"),
+            observed("dst_ip", "215.75.79.189"), observed("dst_port", "22"), observed("hit_count", "1"),
+        ]
+    ]
+    seed(registry, "asa-4-106100", FULL, full_parser(), original_values)
+    current_analysis = analysis(FULL_SECOND, aliased_values)
+    binding_plan = CoverageBindingPlan(bindings=[CoverageBinding(
+        observed_name="access_decision",
+        record_fields=["action"],
+        relation="exact",
+        reason="Both fields denote the access-control decision",
+    )])
+    factory = fake_factory(
+        current_analysis,
+        current_analysis,
+        specification(original_values),
+        candidate(full_parser(), FULL_SECOND, original_values),
+        [ReviewReport(accepted=True, summary="Verified semantic binding")],
+        binding_plan,
+    )
+    result = asyncio.run(execute_with_activities(settings(tmp_path), registry, FULL_SECOND, factory))
+    assert result.status == "reused"
+    assert result.revision == 1
+    assert registry.evidence_for("asa-4-106100", 1) == [FULL, FULL_SECOND]
+    row = registry.connection.execute(
+        "SELECT coverage_json FROM parser_evidence WHERE family_id=? AND raw=?",
+        ("asa-4-106100", FULL_SECOND),
+    ).fetchone()
+    verification = json.loads(row[0])
+    coverage = verification["candidate"][0]["coverage"]
+    assert coverage["ok"] is True
+    assert coverage["covered_fields"] == [
+        "action", "dst_ip", "dst_port", "hit_count", "msg_id", "protocol", "src_ip", "src_port",
+    ]
+    assert coverage["bindings"] == [binding_plan.bindings[0].model_dump(mode="json")]
     registry.close()
 
 

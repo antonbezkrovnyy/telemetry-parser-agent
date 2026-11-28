@@ -38,7 +38,7 @@ Dynamic-поле без capture и static без capture/equals являются
 
 ### Coverage
 
-Для исходного RAW вычисляется CoverageReport. Каждое observed required/optional значение должно совпасть с materialized record. `evaluation["ok"]` пересчитывается после coverage; исходный parser ok не может перекрыть coverage failure.
+Для исходного RAW вычисляется CoverageReport. При создании каждое observed required/optional значение должно совпасть с same-named materialized record field. Для reuse дополнительно допустимы заранее проверенные [CoverageBinding](03a-coverage.md): exact/contains/decomposes заново применяются к фактическому record. `evaluation["ok"]` пересчитывается после coverage; исходный parser ok не может перекрыть coverage failure.
 
 ### Дополнительные инварианты
 
@@ -52,15 +52,25 @@ Dynamic-поле без capture и static без capture/equals являются
 
 ## `verification.reuse`
 
+```python
+reuse(
+    observation: RawObservation,
+    analysis: InitialInterpretation,
+    reference: CandidateReference,
+    coverage: CoverageReport | None = None,
+) -> ReviewRequest
+```
+
 Reuse имеет собственный детерминированный путь:
 
 1. Загрузить точную ревизию.
 2. Восстановить parser, specification и descriptions.
-3. Создать Observation из нового RAW и expected observed values.
-4. Исполнить и проверить coverage на новом RAW.
-5. Вернуть ReviewRequest(reuse=true).
+3. Создать Observation из нового RAW. Expected captures не строятся по временным proposed_name: observed coverage является отдельным контрактом и поддерживает bindings.
+4. Заново исполнить parser и проверить output contract.
+5. Применить `coverage.bindings`, если workflow передал CoverageReport выбранного CandidateEvidence; direct same-name coverage сохраняется.
+6. Записать новый CoverageReport внутрь `VerificationReport.candidate[].coverage` и вернуть ReviewRequest(reuse=true).
 
-Сохранённый старый VerificationReport не подменяет проверку нового RAW.
+Сохранённый старый VerificationReport не подменяет проверку нового RAW. При rejected/false binding verification.ok=false, и reviewer не может принять reuse.
 
 ## Независимый review
 
@@ -69,7 +79,7 @@ Reuse имеет собственный детерминированный пу�
 ### Фактический системный промпт
 
 ```text
-Independently review a parser result or a proposed reuse. You did not construct the candidate. Find missing observed semantics, false reuse, catch-all coverage gaps, incorrect static/dynamic classification, unsupported values, optional-field mistakes and baseline regressions. Use only the supplied request and the focused read/execution tools to reproduce claims. Do not perform open-ended research, registry exploration or web search. Re-execute the supplied candidate at most once, then return the review with the evidence already available. Never trust prose or search scores. You cannot override a deterministic verification failure and cannot save anything. accepted=true is allowed only when verification.ok=true and every observed value is covered. If rejected, assign every issue to analysis, specification, parser or candidate_selection and provide concrete evidence. Return unknown rather than guessing when evidence is insufficient.
+Independently review a parser result or a proposed reuse. You did not construct the candidate. Find missing observed semantics, false reuse, catch-all coverage gaps, incorrect static/dynamic classification, unsupported values, optional-field mistakes and baseline regressions. Coverage bindings are evidence claims, not proof: verify their relation against actual values and observed/stored meanings. Different names are acceptable; value-only or ambiguous mappings are not. Only confidence=observed values with required_output/optional_output require deterministic coverage; hypothesis/inferred values remain uncertainties and are not missing-coverage proof by themselves. Use only the supplied request and the focused read/execution tools to reproduce claims. Do not perform open-ended research, registry exploration or web search. Re-execute the supplied candidate at most once, then return the review with the evidence already available. Never trust prose or search scores. You cannot override a deterministic verification failure and cannot save anything. accepted=true is allowed only when verification.ok=true and every observed value is covered. If rejected, assign every issue to analysis, specification, parser or candidate_selection and provide concrete evidence. Return unknown rather than guessing when evidence is insufficient.
 ```
 
 ### Runner review

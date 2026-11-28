@@ -22,6 +22,7 @@
 | 1 | `interpretation.run` | [Интерпретация](stages/01-interpretation.md) | ReAct + LLM + tools |
 | 2 | `search.run` | [Поиск кандидатов](stages/02-search.md) | Детерминированный код + БД/embeddings |
 | 3 | `execution.run` | [Исполнение кандидатов](stages/03-execution.md) | Детерминированный код + БД |
+| 3a, условно | `coverage.bind` | [Семантическая привязка coverage](stages/03a-coverage.md) | ReAct + детерминированная проверка + БД reads |
 | 4 | `decision.run` | [Выбор решения](stages/04-decision.md) | Детерминированный код |
 | 5, условно | `registry.baseline` | [Загрузка baseline](stages/05-baseline.md) | Детерминированный код + БД |
 | 6 | `specification.run` | [Семантическая спецификация](stages/06-specification.md) | ReAct + LLM + tools |
@@ -40,7 +41,7 @@
 - Модель не сохраняет ревизии напрямую.
 - Модельные этапы используют native LangChain tools и получают фактические `ToolMessage`.
 - Результат работы инструмента не считается финальной проверкой: после конструирования всегда выполняется независимая `verification.run`.
-- Поисковый score только ранжирует кандидатов; решение `reuse` принимается после фактического исполнения.
+- Поисковый score только ранжирует кандидатов; решение `reuse` принимается после фактического исполнения, coverage/binding, повторной verification и independent review.
 - Все межэтапные данные типизированы контрактами с `extra="forbid"`.
 - Workflow не выполняет сеть, файлы, SQLite, часы или случайные операции напрямую.
 - Любой новый или изменённый парсер проходит максимум три repair iterations `construction → verification → review`; общий budget — восемь model invocations.

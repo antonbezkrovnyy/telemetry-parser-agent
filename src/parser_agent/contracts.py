@@ -146,10 +146,22 @@ class CoverageIssue(ContractModel):
     field: str | None = None
 
 
+class CoverageBinding(ContractModel):
+    observed_name: str = Field(min_length=1, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
+    record_fields: list[str] = Field(min_length=1)
+    relation: Literal["exact", "contains", "decomposes"]
+    reason: str = Field(min_length=1)
+
+
+class CoverageBindingPlan(ContractModel):
+    bindings: list[CoverageBinding] = Field(default_factory=list)
+
+
 class CoverageReport(ContractModel):
     ok: bool
     covered_fields: list[str] = Field(default_factory=list)
     issues: list[CoverageIssue] = Field(default_factory=list)
+    bindings: list[CoverageBinding] = Field(default_factory=list)
 
 
 class CandidateEvidence(ContractModel):
@@ -158,6 +170,7 @@ class CandidateEvidence(ContractModel):
     parser_result: ParserResult
     coverage: CoverageReport
     record: dict[str, str] = Field(default_factory=dict)
+    validation_issues: list[str] = Field(default_factory=list)
     issues: list[str] = Field(default_factory=list)
 
 

@@ -3,6 +3,7 @@ from collections.abc import Sequence
 from parser_agent.activities import (
     AcceptanceActivity,
     ConstructionActivity,
+    CoverageActivity,
     DecisionActivity,
     ExecutionActivity,
     InterpretationActivity,
@@ -28,6 +29,7 @@ def build_activities(
     interpretation = InterpretationActivity(language_model, registry)
     search = SearchActivity(registry)
     execution = ExecutionActivity(registry)
+    coverage = CoverageActivity(language_model, registry)
     decision = DecisionActivity()
     specification = SpecificationActivity(language_model, registry)
     construction = ConstructionActivity(language_model, registry)
@@ -40,6 +42,7 @@ def build_activities(
         interpretation.run,
         search.run,
         execution.run,
+        coverage.bind,
         decision.run,
         decision.from_reuse_review,
         decision.classify,
