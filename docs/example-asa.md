@@ -385,6 +385,25 @@ research_results    = 1
 
 Evidence и research result появляются только на acceptance.create, а не на registry.save.
 
+## Сеть и побочные эффекты по этапам
+
+| Этап | Внешние вызовы | Запись/изменение данных |
+|---|---|---|
+| interpretation | Настоящий LLM API; web/search отсутствуют | Output JSON; feedback только при явном report_feedback. Сам analysis в прикладную БД не сохраняется |
+| search | Embedding API при настроенном провайдере | Чтение registry; candidates JSON |
+| execution | Нет | Чтение точных ревизий; execution JSON |
+| decision | Нет | Только decision JSON |
+| specification | LLM API; доступны read/Grok/web tools, но web в этой цепочке не использовался | specification JSON; возможен feedback |
+| construction | LLM API; доступны execution/registry/web tools, web не использовался | candidate JSON; save_grok_pattern может сохранять глобальные атомы уже на этом этапе |
+| verification | Нет LLM | Локальное исполнение, чтение Grok registry; verification JSON |
+| review | Отдельный LLM API; focused read/execute tools | review JSON; reviewer не имеет save tools |
+| classify | Нет | Только окончательное решение |
+| revision | Нет | Только RevisionPlan JSON |
+| registry.save | Embeddings API | parser_families, grok_patterns, semantic_embeddings |
+| acceptance.create | Нет | outcome JSON, research_results, parser_evidence |
+
+Таким образом отсутствие web-поиска в этой цепочке не означает отсутствие сети вообще: модельные этапы вызывают LLM API, search/save используют embedding API. Первый этап embeddings не вызывает.
+
 ## Граница примера
 
 Этот запуск доказывает успешную обработку одной конкретной записи и её сохранение. Он не доказывает корректность parser на всех других ASA 106100 вариантах. Для других записей нужны дополнительные observations, coverage и baseline regression.

@@ -95,7 +95,7 @@ value = исходный RAW
 
 ## Required и типы
 
-Поля `raw` и `residual` пропускаются: raw не обязан быть capture, residual проверяется отдельно.
+Поля `raw` и `residual` пропускаются: raw не обязан быть capture, residual проверяется отдельно. Перед required-проверками static-поле с отсутствующим capture может быть материализовано из `FieldConstraint.equals` во временную validation-копию captures; исходный ParserResult при этом не изменяется.
 
 Для остальных:
 

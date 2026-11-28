@@ -16,25 +16,79 @@
 - Каждое успешное применение записывается в `parser_evidence` без изменения старой ревизии.
 - Grok registry хранит полные определения, описания, examples и отдельные embeddings.
 
-## Запуск
+## Полный запуск с нуля
 
-Требуются `uv`, Python 3.11+, Docker и совместимый `.env`.
+Требуются Git, `uv`, Python 3.11+ и Docker с Compose. Нужен OpenAI-compatible API модели. Embeddings API необязателен.
+
+### 1. Клонирование и зависимости
 
 ```bash
+git clone https://github.com/antonbezkrovnyy/telemetry-parser-agent.git
+cd telemetry-parser-agent
 uv sync
+```
+
+### 2. Конфигурация
+
+Скопируйте безопасный шаблон `.env.example` в `.env`.
+
+Git Bash / Linux / macOS:
+
+```bash
+cp .env.example .env
+```
+
+PowerShell:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Заполните в `.env` минимум:
+
+- `PARSER_AI_MODEL`;
+- `PARSER_AI_BASE_URL`;
+- `PARSER_AI_API_KEY`.
+
+Для embeddings раскомментируйте все три `EMBED_API_*`. Если они не заданы, используется лексический fallback. `.env` находится в `.gitignore` и не должен отправляться в Git. В `.env.example` нет реальных ключей или рабочих endpoint.
+
+### 3. Проверка установки
+
+```bash
+uv run python -m compileall -q src tests
+uv run pytest -q
+```
+
+### 4. Temporal и worker
+
+```bash
 docker compose up -d
 uv run parser-agent-worker
 ```
 
-В другом терминале:
+Worker должен оставаться запущенным. Temporal UI: **http://127.0.0.1:8233/namespaces/default/workflows**.
+
+### 5. Полный workflow
+
+В другом терминале из корня репозитория:
 
 ```bash
 uv run parser-agent-run '<полная RAW-запись>'
 ```
 
-Temporal UI: **http://127.0.0.1:8233/namespaces/default/workflows**.
+CLI сразу логирует workflow id, затем текущий этап, завершённые этапы, decision и repair iteration. Worker логирует старт/завершение/ошибку каждой activity, попытку и длительность. Tool middleware логирует имя/status/duration без аргументов и RAW.
 
-### Запуск одного этапа
+### 6. Запуск одного этапа
+
+Первый этап с настоящей моделью:
+
+```bash
+uv run parser-agent-stage interpretation.run \
+  --input examples/stages/interpretation.json \
+  --output output/interpretation.json
+```
+
+Детерминированный этап без LLM:
 
 ```bash
 uv run parser-agent-stage decision.run \
@@ -44,9 +98,9 @@ uv run parser-agent-stage decision.run \
 
 Все 17 activities доступны через `StageWorkflow`. Input — JSON-объект с именами аргументов; output — чистый JSON результата, пригодный для входа следующего этапа. При ошибке существующий output не перезаписывается. Полное руководство: [docs/stage-runner.md](docs/stage-runner.md).
 
-CLI сразу логирует workflow id, затем текущий этап, завершённые этапы, decision и repair iteration. Worker логирует старт/завершение/ошибку каждой activity, попытку и длительность. Tool middleware логирует имя/status/duration без аргументов и RAW.
+### 7. Остановка
 
-Остановить Temporal:
+Остановите worker через Ctrl+C, затем:
 
 ```bash
 docker compose down

@@ -26,6 +26,8 @@ UI 2.56.4 необходим для Chrome 158+: прежняя CSP `strict-dyna
 
 ## Конфигурация
 
+Начальная настройка: скопируйте `.env.example` в `.env` (`cp` в Git Bash или `Copy-Item` в PowerShell) и заполните модель. Шаблон содержит только placeholder-значения; `.env` не коммитится.
+
 ### Действующие настройки
 
 | ENV | Использование |
@@ -56,9 +58,9 @@ UI 2.56.4 необходим для Chrome 158+: прежняя CSP `strict-dyna
 1. создаёт `Registry(settings.database)`;
 2. создаёт общий ChatDeepSeek либо принимает injected model;
 3. создаёт activity objects с общим registry/model;
-4. возвращает registry и список из 13 связанных activity-методов.
+4. возвращает registry и список из 17 связанных activity-методов.
 
-Worker получает workflows `[ParserAgentWorkflow]`, activities, ThreadPoolExecutor и `ActivityLoggingInterceptor`.
+Worker получает workflows `[ParserAgentWorkflow, StageWorkflow]`, activities, ThreadPoolExecutor и `ActivityLoggingInterceptor`.
 
 Один Registry использует одно SQLite connection с `check_same_thread=False`. Все публичные операции чтения/записи защищены `RLock`, поскольку sync activities могут выполняться в потоках.
 
@@ -80,7 +82,7 @@ Worker получает workflows `[ParserAgentWorkflow]`, activities, ThreadPoo
 
 `wait_with_progress` параллельно держит task `handle.result()`. Каждые две секунды:
 
-- вызывает query `ParserAgentWorkflow.progress`;
+- вызывает query `ParserAgentWorkflow.progress` для полного запуска или `StageWorkflow.progress` для изолированного этапа;
 - сравнивает состояние с предыдущим;
 - логирует только изменения;
 - проверяет завершение result task.
@@ -91,7 +93,7 @@ Worker получает workflows `[ParserAgentWorkflow]`, activities, ThreadPoo
 
 ## Логирование
 
-Оба entrypoint вызывают `logging.basicConfig(level=INFO)`. Формат:
+Worker, полный run и isolated stage вызывают `logging.basicConfig(level=INFO)`. Формат:
 
 ```text
 %(asctime)s %(levelname)s %(name)s %(message)s
@@ -142,7 +144,7 @@ HTTP-клиенты и библиотеки могут иметь собстве
 
 | Механизм | Когда срабатывает | Лимит | Получает новые замечания? |
 |---|---|---|---|
-| Temporal activity retry | Исключение, сетевой/инфраструктурный сбой | 3 attempts на вызов activity | Нет, те же аргументы |
+| Temporal activity retry | Исключение, сетевой/инфраструктурный сбой | 3 attempts; non-retryable ApplicationError не повторяется | Нет, те же аргументы |
 | ReAct tool loop | Модель вызывает tools и исправляет работу | 30 steps; 12 для focused review | Да, ToolMessage |
 | Финальный JSON correction | ValidationError/нет AI text | 3 финальных ответа | Да, ValidationError в HumanMessage |
 | Parser repair | Verification/review rejection | 3 repair iterations | Да, отчёты направляются владельцу |

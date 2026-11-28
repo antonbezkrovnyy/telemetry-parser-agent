@@ -284,6 +284,17 @@ Pydantic не требует family_id/revision для конкретного ki
 
 Список может содержать повторные `construction.run`/`verification.run`, потому что отражает каждый успешный вызов.
 
+### `StageRequest`
+
+Используется изолированным `StageWorkflow`:
+
+- `stage: str` — точное имя activity из whitelist;
+- `arguments: dict[str,Any]` — именованные аргументы. Неизвестные/отсутствующие обязательные имена отклоняются до вызова activity; TypeAdapter восстанавливает вложенные контракты.
+
+### `StageResult`
+
+Внутренний результат StageWorkflow: `stage: str` и `result: Any`. Pydantic-модели/списки сериализуются в JSON. В output-файл записывается только `result`, без обёртки StageResult.
+
 ### `StageError`
 
 - `stage`, `code`, `message` — обязательные непустые строки;
