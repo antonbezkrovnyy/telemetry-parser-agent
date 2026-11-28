@@ -1,0 +1,67 @@
+from temporalio import activity
+
+from parser_agent.contracts import (
+    InitialInterpretation,
+    ParserBaseline,
+    ParserCandidate,
+    RawObservation,
+    ResearchDecision,
+    ReviewReport,
+    SemanticSpecification,
+    VerificationReport,
+)
+from parser_agent.llm import JsonModel, invoke_json
+from parser_agent.registry import Registry
+from parser_agent.tools import tools_for_stage
+
+
+class ConstructionActivity:
+    def __init__(self, model: JsonModel, registry: Registry):
+        self.model = model
+        self.registry = registry
+
+    @activity.defn(name="construction.run")
+    def run(
+        self,
+        observation: RawObservation,
+        analysis: InitialInterpretation,
+        specification: SemanticSpecification,
+        decision: ResearchDecision,
+        baseline: ParserBaseline | None = None,
+        previous_candidate: ParserCandidate | None = None,
+        previous_verification: VerificationReport | None = None,
+        review: ReviewReport | None = None,
+    ) -> ParserCandidate:
+        system = (
+            "Construct an executable parser candidate as a tool-using ReAct agent. Do not save Families. "
+            "Return ParserCandidate only after actual tool verification. "
+            "The first observation must use observation.raw verbatim. Its expected captures must cover every "
+            "observed required_output and optional_output from analysis with exact values. "
+            "Never invent observations or expected values. "
+            "Use kind=grok with full patterns/layers or kind=pipeline with explicit stages; never mix modes. "
+            "There are no built-in Grok patterns: define every referenced %{NAME} in patterns. "
+            "Search the Grok registry before creating an atom and save validated new atoms through save_grok_pattern. "
+            "The first layer/stage uses raw; later sources reference the immediately previous layer/stage. "
+            "Do not hide known observed values inside catch-all payload captures. "
+            "Execute and validate Grok or pipeline, then always call the corresponding evaluate candidate tool "
+            "on all observations and the baseline. Correct every error or ok=false and repeat execution. "
+            "Address previous verification and review parser issues before returning the complete candidate."
+        )
+        human = "\n".join([
+            observation.model_dump_json(),
+            analysis.model_dump_json(),
+            specification.model_dump_json(),
+            decision.model_dump_json(),
+            baseline.model_dump_json() if baseline else "null",
+            previous_candidate.model_dump_json() if previous_candidate else "null",
+            previous_verification.model_dump_json() if previous_verification else "null",
+            review.model_dump_json() if review else "null",
+        ])
+        return invoke_json(
+            self.model,
+            system,
+            human,
+            ParserCandidate,
+            "construction",
+            tools=tools_for_stage("construction", self.registry),
+        )

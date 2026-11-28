@@ -1,0 +1,272 @@
+from datetime import timedelta
+
+from temporalio import workflow
+from temporalio.common import RetryPolicy
+
+from parser_agent.contracts import (
+    CandidateEvidence,
+    CandidateReference,
+    CandidateSet,
+    InitialInterpretation,
+    ParserBaseline,
+    ParserCandidate,
+    RawObservation,
+    ResearchDecision,
+    ResearchOutcome,
+    ReviewIssue,
+    ReviewReport,
+    ReviewRequest,
+    RevisionPlan,
+    SemanticSpecification,
+    StageError,
+    StoredRevision,
+    VerificationReport,
+    WorkflowProgress,
+)
+from parser_agent.errors import StageFailure
+
+
+@workflow.defn
+class ParserAgentWorkflow:
+    def __init__(self) -> None:
+        self._current_stage = "queued"
+        self._completed_stages: list[str] = []
+        self._decision = None
+        self._repair_iteration = 0
+        self._model_iterations = 0
+
+    @workflow.query
+    def progress(self) -> WorkflowProgress:
+        return WorkflowProgress(
+            current_stage=self._current_stage,
+            completed_stages=list(self._completed_stages),
+            decision=self._decision,
+            repair_iteration=self._repair_iteration,
+        )
+
+    @workflow.run
+    async def run(self, observation: RawObservation) -> ResearchOutcome:
+        analysis = await self._model_execute(
+            "interpretation.run", [observation, None, None], InitialInterpretation
+        )
+        _, evidence, decision = await self._evaluate_candidates(observation, analysis)
+        self._decision = decision.kind
+
+        if decision.kind == "unknown":
+            return await self._accept_unknown(observation, analysis, decision)
+
+        baseline = await self._load_baseline(decision)
+        specification = None
+        candidate = None
+        verification = None
+        review = None
+
+        if decision.kind == "reuse":
+            request, review = await self._review_reuse(observation, analysis, decision)
+            if review.accepted:
+                return await self._accept_reuse(decision, request)
+            decision = await self._execute(
+                "decision.from_reuse_review", [request, review], ResearchDecision
+            )
+            self._decision = decision.kind
+            baseline = await self._load_baseline(decision)
+            specification = request.specification
+            candidate = request.candidate
+            verification = request.verification
+
+        for repair_iteration in range(1, 4):
+            self._repair_iteration = repair_iteration
+            if review and any(
+                issue.area in {"analysis", "candidate_selection"} for issue in review.issues
+            ):
+                analysis = await self._model_execute(
+                    "interpretation.run", [observation, analysis, review], InitialInterpretation
+                )
+                _, evidence, decision = await self._evaluate_candidates(observation, analysis)
+                self._decision = decision.kind
+                if decision.kind == "unknown":
+                    return await self._accept_unknown(observation, analysis, decision)
+                baseline = await self._load_baseline(decision)
+                if decision.kind == "reuse":
+                    request, review = await self._review_reuse(observation, analysis, decision)
+                    if review.accepted:
+                        return await self._accept_reuse(decision, request)
+                    decision = await self._execute(
+                        "decision.from_reuse_review", [request, review], ResearchDecision
+                    )
+                    self._decision = decision.kind
+                    baseline = await self._load_baseline(decision)
+                    specification = request.specification
+                    candidate = request.candidate
+                    verification = request.verification
+                else:
+                    specification = None
+                    candidate = None
+                    verification = None
+
+            if specification is None or (
+                review and any(issue.area == "specification" for issue in review.issues)
+            ):
+                specification = await self._model_execute(
+                    "specification.run",
+                    [observation, analysis, decision, specification, review],
+                    SemanticSpecification,
+                )
+                candidate = None
+                verification = None
+
+            candidate = await self._model_execute(
+                "construction.run",
+                [
+                    observation,
+                    analysis,
+                    specification,
+                    decision,
+                    baseline,
+                    candidate,
+                    verification,
+                    review,
+                ],
+                ParserCandidate,
+            )
+            verification = await self._execute(
+                "verification.run",
+                [observation, analysis, candidate, specification, baseline],
+                VerificationReport,
+            )
+            if not verification.ok:
+                specification_issues = [
+                    issue for issue in verification.issues
+                    if issue.startswith((
+                        "contract_source_mismatch:",
+                        "observed_field_not_declared:",
+                        "required_output_contract_mismatch:",
+                    ))
+                ]
+                review = ReviewReport(
+                    accepted=False,
+                    summary="Deterministic verification found specification coverage issues",
+                    issues=[
+                        ReviewIssue(area="specification", code=issue, message=issue)
+                        for issue in specification_issues
+                    ],
+                ) if specification_issues else None
+                continue
+
+            request = ReviewRequest(
+                observation=observation,
+                analysis=analysis,
+                decision=decision,
+                specification=specification,
+                candidate=candidate,
+                verification=verification,
+            )
+            review = await self._model_execute("review.run", [request], ReviewReport)
+            if not review.accepted:
+                continue
+
+            decision = await self._execute(
+                "decision.classify", [decision, candidate, specification, baseline], ResearchDecision
+            )
+            self._decision = decision.kind
+            plan = await self._execute(
+                "revision.run",
+                [observation, analysis, decision, specification, candidate, verification],
+                RevisionPlan,
+            )
+            stored = await self._execute("registry.save", [plan], StoredRevision)
+            outcome = await self._execute("acceptance.create", [stored], ResearchOutcome)
+            self._current_stage = "completed"
+            return outcome
+
+        raise StageFailure(StageError(
+            stage="workflow",
+            code="repair_limit_exhausted",
+            message="Research did not pass verification and independent review after three repair iterations",
+            evidence=verification.issues if verification else [],
+        ))
+
+    async def _evaluate_candidates(
+        self,
+        observation: RawObservation,
+        analysis: InitialInterpretation,
+    ) -> tuple[CandidateSet, list[CandidateEvidence], ResearchDecision]:
+        candidates = await self._execute("search.run", [observation, analysis], CandidateSet)
+        evidence = await self._execute(
+            "execution.run", [observation, analysis, candidates], list[CandidateEvidence]
+        )
+        decision = await self._execute(
+            "decision.run", [observation, analysis, evidence], ResearchDecision
+        )
+        return candidates, evidence, decision
+
+    async def _load_baseline(self, decision: ResearchDecision) -> ParserBaseline | None:
+        if decision.baseline is None:
+            return None
+        return await self._execute("registry.baseline", [decision.baseline], ParserBaseline)
+
+    async def _review_reuse(
+        self,
+        observation: RawObservation,
+        analysis: InitialInterpretation,
+        decision: ResearchDecision,
+    ) -> tuple[ReviewRequest, ReviewReport]:
+        reference = CandidateReference(
+            family_id=decision.family_id or "",
+            revision=decision.revision or 0,
+        )
+        request = await self._execute(
+            "verification.reuse", [observation, analysis, reference], ReviewRequest
+        )
+        review = await self._model_execute("review.run", [request], ReviewReport)
+        return request, review
+
+    async def _accept_reuse(
+        self,
+        decision: ResearchDecision,
+        request: ReviewRequest,
+    ) -> ResearchOutcome:
+        reference = CandidateReference(
+            family_id=decision.family_id or "",
+            revision=decision.revision or 0,
+        )
+        outcome = await self._execute(
+            "acceptance.reuse", [reference, request], ResearchOutcome
+        )
+        self._current_stage = "completed"
+        return outcome
+
+    async def _accept_unknown(
+        self,
+        observation: RawObservation,
+        analysis: InitialInterpretation,
+        decision: ResearchDecision,
+    ) -> ResearchOutcome:
+        outcome = await self._execute(
+            "acceptance.unknown", [observation, analysis, decision], ResearchOutcome
+        )
+        self._current_stage = "completed"
+        return outcome
+
+    async def _model_execute(self, name: str, args: list, result_type):
+        self._model_iterations += 1
+        if self._model_iterations > 8:
+            raise StageFailure(StageError(
+                stage="workflow",
+                code="model_iteration_limit_exhausted",
+                message="The workflow exceeded eight model invocations",
+                retryable=False,
+            ))
+        return await self._execute(name, args, result_type)
+
+    async def _execute(self, name: str, args: list, result_type):
+        self._current_stage = name
+        result = await workflow.execute_activity(
+            name,
+            args=args,
+            result_type=result_type,
+            start_to_close_timeout=timedelta(seconds=180),
+            retry_policy=RetryPolicy(maximum_attempts=3),
+        )
+        self._completed_stages.append(name)
+        return result

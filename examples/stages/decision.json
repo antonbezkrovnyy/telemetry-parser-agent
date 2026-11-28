@@ -1,0 +1,21 @@
+{
+  "observation": {
+    "raw": "hello world",
+    "source": {},
+    "target": "research"
+  },
+  "interpretation": {
+    "summary": "Simple greeting",
+    "envelope": null,
+    "payload": "hello world",
+    "identifiers": [],
+    "stable_identifiers": [],
+    "observed_values": [],
+    "participants": [],
+    "action": null,
+    "result": null,
+    "uncertainties": [],
+    "search_query": "greeting"
+  },
+  "evidence": []
+}

@@ -1,0 +1,82 @@
+{
+  "ok": true,
+  "candidate": [
+    {
+      "observation": 1,
+      "ok": true,
+      "captures": {
+        "raw_message": "<132>Feb 12 2023 13:00:30 10.11.200.67 : %ASA-4-106100: access-list CSM_FW_ACL_ denied tcp Outside/131.9.85.43(14015) -> PUB_DMZ/191.189.210.52(22) hit-cnt 1 first hit [0x6921d058, 0x00000000]",
+        "syslog_priority": "132",
+        "event_timestamp": "Feb 12 2023 13:00:30",
+        "syslog_host": "10.11.200.67",
+        "payload": "%ASA-4-106100: access-list CSM_FW_ACL_ denied tcp Outside/131.9.85.43(14015) -> PUB_DMZ/191.189.210.52(22) hit-cnt 1 first hit [0x6921d058, 0x00000000]",
+        "asa_message_header": "%ASA-4-106100",
+        "asa_severity": "4",
+        "asa_message_id": "106100",
+        "access_list_name": "CSM_FW_ACL_",
+        "acl_verdict": "denied",
+        "transport_protocol": "tcp",
+        "source_interface": "Outside",
+        "source_ip": "131.9.85.43",
+        "source_port": "14015",
+        "destination_interface": "PUB_DMZ",
+        "destination_ip": "191.189.210.52",
+        "destination_port": "22",
+        "hit_count": "1",
+        "hit_count_marker": "first hit",
+        "flow_hash_id": "0x6921d058",
+        "flow_hash_id_secondary": "0x00000000"
+      },
+      "residual": "",
+      "failed_layer": null,
+      "issues": [],
+      "record": {
+        "raw_message": "<132>Feb 12 2023 13:00:30 10.11.200.67 : %ASA-4-106100: access-list CSM_FW_ACL_ denied tcp Outside/131.9.85.43(14015) -> PUB_DMZ/191.189.210.52(22) hit-cnt 1 first hit [0x6921d058, 0x00000000]",
+        "syslog_priority": "132",
+        "event_timestamp": "Feb 12 2023 13:00:30",
+        "syslog_host": "10.11.200.67",
+        "asa_message_header": "%ASA-4-106100",
+        "asa_severity": "4",
+        "asa_message_id": "106100",
+        "access_list_name": "CSM_FW_ACL_",
+        "acl_verdict": "denied",
+        "transport_protocol": "tcp",
+        "source_interface": "Outside",
+        "source_ip": "131.9.85.43",
+        "source_port": "14015",
+        "destination_interface": "PUB_DMZ",
+        "destination_ip": "191.189.210.52",
+        "destination_port": "22",
+        "hit_count": "1",
+        "hit_count_marker": "first hit",
+        "flow_hash_id": "0x6921d058",
+        "flow_hash_id_secondary": "0x00000000"
+      },
+      "coverage": {
+        "ok": true,
+        "covered_fields": [
+          "access_list_name",
+          "acl_verdict",
+          "asa_message_header",
+          "asa_message_id",
+          "asa_severity",
+          "destination_interface",
+          "destination_ip",
+          "destination_port",
+          "event_timestamp",
+          "hit_count",
+          "hit_count_marker",
+          "source_interface",
+          "source_ip",
+          "source_port",
+          "syslog_host",
+          "syslog_priority",
+          "transport_protocol"
+        ],
+        "issues": []
+      }
+    }
+  ],
+  "baseline": [],
+  "issues": []
+}

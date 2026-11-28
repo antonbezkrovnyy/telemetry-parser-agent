@@ -1,0 +1,382 @@
+{
+  "observation": {
+    "raw": "<132>Feb 12 2023 13:00:30 10.11.200.67 : %ASA-4-106100: access-list CSM_FW_ACL_ denied tcp Outside/131.9.85.43(14015) -> PUB_DMZ/191.189.210.52(22) hit-cnt 1 first hit [0x6921d058, 0x00000000]",
+    "source": {
+      "default_year": null,
+      "timezone": null
+    },
+    "target": "research"
+  },
+  "interpretation": {
+    "summary": "RFC3164-style Cisco ASA syslog record: PRI 132 (facility 16/local0, severity 4/warning), an explicit-year ASA timestamp 'Feb 12 2023 13:00:30', the emitting device 10.11.200.67, then ASA message %ASA-4-106100 stating that access-list CSM_FW_ACL_ denied a tcp flow from Outside/131.9.85.43(14015) to PUB_DMZ/191.189.210.52(22), with hit-cnt 1, the 'first hit' marker and the bracketed ASA flow hash pair [0x6921d058, 0x00000000]. Envelope is the syslog header; payload is the %ASA-... ACL-logging body.",
+    "envelope": "<132>Feb 12 2023 13:00:30 10.11.200.67",
+    "payload": "%ASA-4-106100: access-list CSM_FW_ACL_ denied tcp Outside/131.9.85.43(14015) -> PUB_DMZ/191.189.210.52(22) hit-cnt 1 first hit [0x6921d058, 0x00000000]",
+    "identifiers": [
+      "106100",
+      "131.9.85.43:14015",
+      "191.189.210.52:22",
+      "CSM_FW_ACL_"
+    ],
+    "stable_identifiers": [],
+    "observed_values": [
+      {
+        "value": "132",
+        "proposed_name": "syslog_priority",
+        "meaning": "RFC3164 PRI value 132 = facility 16 (local0) x 8 + severity 4 (warning); rendered here as the bare decimal inside angle brackets.",
+        "confidence": "observed",
+        "parser_requirement": "required_output",
+        "occurrences": [
+          {
+            "start": 1,
+            "end": 4
+          }
+        ],
+        "ambiguous_location": false
+      },
+      {
+        "value": "Feb 12 2023 13:00:30",
+        "proposed_name": "event_timestamp",
+        "meaning": "ASA syslog timestamp with explicit four-digit year: 'Feb 12 2023 13:00:30' (MMM D YYYY HH:MM:SS), no timezone offset present.",
+        "confidence": "observed",
+        "parser_requirement": "required_output",
+        "occurrences": [
+          {
+            "start": 5,
+            "end": 25
+          }
+        ],
+        "ambiguous_location": false
+      },
+      {
+        "value": "10.11.200.67",
+        "proposed_name": "syslog_host",
+        "meaning": "IPv4 address of the device that emitted the syslog record (ASA header host field), not a traffic endpoint.",
+        "confidence": "observed",
+        "parser_requirement": "required_output",
+        "occurrences": [
+          {
+            "start": 26,
+            "end": 38
+          }
+        ],
+        "ambiguous_location": false
+      },
+      {
+        "value": "%ASA-4-106100",
+        "proposed_name": "asa_message_header",
+        "meaning": "ASA program/message identifier token combining the '%ASA' program, severity digit 4 and message number 106100; it terminates at the following colon.",
+        "confidence": "observed",
+        "parser_requirement": "required_output",
+        "occurrences": [
+          {
+            "start": 41,
+            "end": 54
+          }
+        ],
+        "ambiguous_location": false
+      },
+      {
+        "value": "4",
+        "proposed_name": "asa_severity",
+        "meaning": "Syslog severity digit embedded in '%ASA-4-106100' (4 = warning), consistent with PRI 132.",
+        "confidence": "observed",
+        "parser_requirement": "optional_output",
+        "occurrences": [
+          {
+            "start": 46,
+            "end": 47
+          },
+          {
+            "start": 108,
+            "end": 109
+          },
+          {
+            "start": 112,
+            "end": 113
+          }
+        ],
+        "ambiguous_location": true
+      },
+      {
+        "value": "106100",
+        "proposed_name": "asa_message_id",
+        "meaning": "Numeric ASA message identifier 106100 for access-list flow logging (first hit / interval hit counts), the event type key of this record.",
+        "confidence": "observed",
+        "parser_requirement": "required_output",
+        "occurrences": [
+          {
+            "start": 48,
+            "end": 54
+          }
+        ],
+        "ambiguous_location": false
+      },
+      {
+        "value": "CSM_FW_ACL_",
+        "proposed_name": "access_list_name",
+        "meaning": "Name of the matching ACL/ACE as configured on the ASA; the trailing underscore is part of the configured name.",
+        "confidence": "observed",
+        "parser_requirement": "required_output",
+        "occurrences": [
+          {
+            "start": 68,
+            "end": 79
+          }
+        ],
+        "ambiguous_location": false
+      },
+      {
+        "value": "denied",
+        "proposed_name": "acl_verdict",
+        "meaning": "ACL action/verdict for this flow: the packet was denied by the referenced access-list.",
+        "confidence": "observed",
+        "parser_requirement": "required_output",
+        "occurrences": [
+          {
+            "start": 80,
+            "end": 86
+          }
+        ],
+        "ambiguous_location": false
+      },
+      {
+        "value": "tcp",
+        "proposed_name": "transport_protocol",
+        "meaning": "Transport protocol of the logged flow (TCP), printed between the verdict and the source endpoint.",
+        "confidence": "observed",
+        "parser_requirement": "required_output",
+        "occurrences": [
+          {
+            "start": 87,
+            "end": 90
+          }
+        ],
+        "ambiguous_location": false
+      },
+      {
+        "value": "Outside",
+        "proposed_name": "source_interface",
+        "meaning": "ASA interface alias on which the source endpoint was seen, printed before the '/' of the source endpoint expression.",
+        "confidence": "observed",
+        "parser_requirement": "required_output",
+        "occurrences": [
+          {
+            "start": 91,
+            "end": 98
+          }
+        ],
+        "ambiguous_location": false
+      },
+      {
+        "value": "131.9.85.43",
+        "proposed_name": "source_ip",
+        "meaning": "Source IPv4 address of the denied flow (pre-arrow endpoint).",
+        "confidence": "observed",
+        "parser_requirement": "required_output",
+        "occurrences": [
+          {
+            "start": 99,
+            "end": 110
+          }
+        ],
+        "ambiguous_location": false
+      },
+      {
+        "value": "14015",
+        "proposed_name": "source_port",
+        "meaning": "Source port 14015 in parentheses attached to the source address of the denied tcp flow.",
+        "confidence": "observed",
+        "parser_requirement": "required_output",
+        "occurrences": [
+          {
+            "start": 111,
+            "end": 116
+          }
+        ],
+        "ambiguous_location": false
+      },
+      {
+        "value": "PUB_DMZ",
+        "proposed_name": "destination_interface",
+        "meaning": "ASA interface alias of the destination endpoint, printed after the '->' arrow and before the '/'.",
+        "confidence": "observed",
+        "parser_requirement": "required_output",
+        "occurrences": [
+          {
+            "start": 121,
+            "end": 128
+          }
+        ],
+        "ambiguous_location": false
+      },
+      {
+        "value": "191.189.210.52",
+        "proposed_name": "destination_ip",
+        "meaning": "Destination IPv4 address of the denied flow (post-arrow endpoint).",
+        "confidence": "observed",
+        "parser_requirement": "required_output",
+        "occurrences": [
+          {
+            "start": 129,
+            "end": 143
+          }
+        ],
+        "ambiguous_location": false
+      },
+      {
+        "value": "22",
+        "proposed_name": "destination_port",
+        "meaning": "Destination port 22 (ssh) in parentheses attached to the destination address of the denied tcp flow.",
+        "confidence": "observed",
+        "parser_requirement": "required_output",
+        "occurrences": [
+          {
+            "start": 144,
+            "end": 146
+          }
+        ],
+        "ambiguous_location": false
+      },
+      {
+        "value": "1",
+        "proposed_name": "hit_count",
+        "meaning": "Number of packets that matched the ACE during this logging interval, printed after the literal 'hit-cnt '.",
+        "confidence": "observed",
+        "parser_requirement": "required_output",
+        "occurrences": [
+          {
+            "start": 1,
+            "end": 2
+          },
+          {
+            "start": 9,
+            "end": 10
+          },
+          {
+            "start": 17,
+            "end": 18
+          },
+          {
+            "start": 26,
+            "end": 27
+          },
+          {
+            "start": 29,
+            "end": 30
+          },
+          {
+            "start": 30,
+            "end": 31
+          },
+          {
+            "start": 48,
+            "end": 49
+          },
+          {
+            "start": 51,
+            "end": 52
+          },
+          {
+            "start": 99,
+            "end": 100
+          },
+          {
+            "start": 101,
+            "end": 102
+          },
+          {
+            "start": 111,
+            "end": 112
+          },
+          {
+            "start": 114,
+            "end": 115
+          },
+          {
+            "start": 129,
+            "end": 130
+          },
+          {
+            "start": 131,
+            "end": 132
+          },
+          {
+            "start": 133,
+            "end": 134
+          },
+          {
+            "start": 138,
+            "end": 139
+          },
+          {
+            "start": 156,
+            "end": 157
+          },
+          {
+            "start": 174,
+            "end": 175
+          }
+        ],
+        "ambiguous_location": true
+      },
+      {
+        "value": "first hit",
+        "proposed_name": "hit_count_marker",
+        "meaning": "ASA wording marking this record as the first hit of a new ACE flow/counter interval (as opposed to an interval-total record).",
+        "confidence": "observed",
+        "parser_requirement": "optional_output",
+        "occurrences": [
+          {
+            "start": 158,
+            "end": 167
+          }
+        ],
+        "ambiguous_location": false
+      },
+      {
+        "value": "0x6921d058",
+        "proposed_name": "flow_hash_id",
+        "meaning": "First bracketed hexadecimal value emitted by ASA 106100 as an internal flow/hash identifier for the logged ACE flow; not a stable event key.",
+        "confidence": "inferred",
+        "parser_requirement": "optional_output",
+        "occurrences": [
+          {
+            "start": 169,
+            "end": 179
+          }
+        ],
+        "ambiguous_location": false
+      },
+      {
+        "value": "0x00000000",
+        "proposed_name": "flow_hash_id_secondary",
+        "meaning": "Second bracketed hexadecimal value of the 106100 hash pair; zero in this record. Exact role of the second slot (secondary/unused hash) is documented only loosely and is treated as unconfirmed.",
+        "confidence": "hypothesis",
+        "parser_requirement": "optional_output",
+        "occurrences": [
+          {
+            "start": 181,
+            "end": 191
+          }
+        ],
+        "ambiguous_location": false
+      }
+    ],
+    "participants": [
+      "131.9.85.43:14015",
+      "191.189.210.52:22"
+    ],
+    "action": "denied",
+    "result": "denied",
+    "uncertainties": [
+      "hit_count '1' has no unique textual occurrence: the digit 1 appears 18 times in the record, so its location must be anchored to the 'hit-cnt ' literal preceding it.",
+      "asa_severity '4' is not a standalone token: it is embedded in '%ASA-4-106100' and is also derivable from PRI 132 (132 mod 8 = 4); either derivation must not be double-emitted as two fields.",
+      "The separator between the header host and the payload is ' : ' (space before the colon), unlike the usual host payload boundary; envelope/payload splitting must tolerate surrounding whitespace.",
+      "The access-list name token is 'CSM_FW_ACL_' including the trailing underscore, which must not be stripped as punctuation or treated as a delimiter.",
+      "Bracketed hash pair semantics are only inferred from Cisco 106100 documentation; the purpose of the second zero value (0x00000000) is not firmly documented.",
+      "Timestamp carries no timezone offset and the source context supplies neither timezone nor default year; only the literal '2023' in the record fixes the year.",
+      "Interface aliases 'Outside' and 'PUB_DMZ' are local configuration names, so they must be treated as opaque strings rather than mapped to fixed zones."
+    ],
+    "search_query": "Cisco ASA syslog message 106100 access-list flow logging denied first hit interval hit count bracketed hash value format"
+  }
+}

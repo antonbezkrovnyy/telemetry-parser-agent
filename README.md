@@ -1,0 +1,150 @@
+# Telemetry Parser Agent
+
+Поэтапный parser-агент на Temporal и LangChain ReAct. Система анализирует RAW, ищет существующие ревизии, проверяет покрытие наблюдаемых значений, строит Grok/pipeline, выполняет независимый review и сохраняет ревизии и evidence в SQLite.
+
+**[Полная документация](docs/README.md)**. Отдельно см. [архитектуру](docs/architecture.md), [контракты](docs/contracts.md), [tools](docs/tools.md), [каждый этап](docs/README.md#этапы), [operations](docs/operations.md), [аудит переноса](docs/migration-audit.md) и [реальную ASA-цепочку с объяснением всех полей](docs/example-asa.md).
+
+## Ключевые гарантии
+
+- `residual=""` недостаточно для reuse: проверяются observed values и output contract.
+- LLM не вычисляет offsets; их получает детерминированный поиск и regex execution.
+- Имена parser-полей capture-safe: `[A-Za-z_][A-Za-z0-9_]*`; dotted taxonomy и `@field` запрещены до отдельного mapping.
+- Reuse и новый кандидат проходят отдельный reviewer ReAct-агент.
+- `extend_layer/new_variant` определяются фактическим diff с baseline после проверки.
+- Исправления направляются в analysis, specification или construction по владельцу ошибки.
+- Family сохраняет workflow, а не модель.
+- Каждое успешное применение записывается в `parser_evidence` без изменения старой ревизии.
+- Grok registry хранит полные определения, описания, examples и отдельные embeddings.
+
+## Запуск
+
+Требуются `uv`, Python 3.11+, Docker и совместимый `.env`.
+
+```bash
+uv sync
+docker compose up -d
+uv run parser-agent-worker
+```
+
+В другом терминале:
+
+```bash
+uv run parser-agent-run '<полная RAW-запись>'
+```
+
+Temporal UI: **http://127.0.0.1:8233/namespaces/default/workflows**.
+
+### Запуск одного этапа
+
+```bash
+uv run parser-agent-stage decision.run \
+  --input examples/stages/decision.json \
+  --output output/decision.json
+```
+
+Все 17 activities доступны через `StageWorkflow`. Input — JSON-объект с именами аргументов; output — чистый JSON результата, пригодный для входа следующего этапа. При ошибке существующий output не перезаписывается. Полное руководство: [docs/stage-runner.md](docs/stage-runner.md).
+
+CLI сразу логирует workflow id, затем текущий этап, завершённые этапы, decision и repair iteration. Worker логирует старт/завершение/ошибку каждой activity, попытку и длительность. Tool middleware логирует имя/status/duration без аргументов и RAW.
+
+Остановить Temporal:
+
+```bash
+docker compose down
+```
+
+## Workflow
+
+```text
+interpretation → search → execution → decision
+                                   ├─ unknown → acceptance.unknown
+                                   ├─ reuse → verification.reuse → review → acceptance.reuse
+                                   └─ изменение → baseline → specification → construction
+                                                        → verification → review
+                                                        → classify diff → revision → save → create
+```
+
+Verification/review могут вернуть работу в analysis, specification или construction. Максимум три repair iterations и восемь модельных invocations на workflow. Temporal отдельно применяет три attempts на activity.
+
+## Наборы tools
+
+| Этап | Назначение и tools |
+|---|---|
+| Analysis (2) | Только необязательный `probe_format` и `report_feedback`; offsets вычисляет runner после ответа модели. |
+| Specification (19) | Analysis + `execute_grok_parser`, `validate_grok_result`. |
+| Construction (24) | Все Grok/pipeline execute/validate/evaluate, baseline/registry reads, `save_grok_pattern`. |
+| Review (11) | `locate_value`, три точных read tools и все execute/evaluate tools; без поиска, web и сохранения. |
+
+Полные сигнатуры и матрица доступа: [docs/tools.md](docs/tools.md).
+
+## Конфигурация
+
+`.env` не коммитится. Основные переменные:
+
+- `PARSER_AI_MODEL`, `PARSER_AI_BASE_URL`, `PARSER_AI_API_KEY`;
+- `TEMPORAL_ADDRESS`, `TEMPORAL_NAMESPACE`, `PARSER_AGENT_TASK_QUEUE`;
+- `PARSER_AGENT_DB`;
+- `EMBED_API_MODEL`, `EMBED_API_BASE_URL`, `EMBED_API_KEY`.
+
+Модель создаётся как streaming ChatDeepSeek с temperature=0 и отключённым HTTP timeout. Embeddings включаются только при всех трёх `EMBED_API_*`; иначе используется лексический fallback.
+
+`PARSER_AI_TIMEOUT_SECONDS`, `PARSER_AGENT_ACTIVITY_TIMEOUT_SECONDS` и `PARSER_AGENT_MAX_STAGE_ATTEMPTS` загружаются в Settings, но текущий workflow/model runner их не использует. Фактические лимиты описаны в документации.
+
+## Проверка
+
+```bash
+uv sync
+uv run python -m compileall -q src
+uv run pytest -q
+```
+
+Регрессионный набор включает реальные Temporal test-server workflows и детерминированные проверки:
+
+- catch-all не может повторно использоваться при непокрытых полях;
+- reviewer отклоняет неполный reuse и отправляет в analysis;
+- полный ASA создаёт новую ревизию;
+- reuse с другими IP/ports дополняет evidence ledger;
+- TCP/UDP → ICMP проходит regression и классифицируется `extend_layer`;
+- schema change → `new_variant`;
+- optional-поле доказывается хотя бы одним observation, но не требуется в каждом RAW;
+- static equals материализуется;
+- offsets вычисляются детерминированно.
+
+## Ответственность Python-файлов
+
+| Файл | Назначение |
+|---|---|
+| `src/parser_agent/__init__.py` | Публичные workflow и основные контракты. |
+| `src/parser_agent/cli.py` | Worker/CLI entrypoints, workflow id, live progress и итоговый JSON. |
+| `src/parser_agent/config.py` | Загрузка `.env` в Settings. |
+| `src/parser_agent/contracts.py` | Все Pydantic-контракты, включая evidence, coverage, review и progress. |
+| `src/parser_agent/errors.py` | `StageFailure` и типизированный StageError. |
+| `src/parser_agent/workflow.py` | Temporal graph, reuse review, repair routing, лимиты и persistence sequence. |
+| `src/parser_agent/stage_workflow.py` | Изолированный запуск одной activity с progress query и terminal validation errors. |
+| `src/parser_agent/stage_definitions.py` | Whitelist, имена/типы аргументов, defaults, TypeAdapter validation и result serialization для всех этапов. |
+| `src/parser_agent/runtime.py` | Composition root модели, Registry и всех activity-методов. |
+| `src/parser_agent/llm.py` | Native ReAct runner, recursion/final-response limits, Pydantic и semantic validators. |
+| `src/parser_agent/tools.py` | Все tools, наборы по этапам, middleware ошибок и tool logging. |
+| `src/parser_agent/evaluation.py` | Offsets, coverage, materialized record, contract invariants, execution, regression и diff. |
+| `src/parser_agent/registry.py` | SQLite, Grok/Family registry, idempotency, feedback и evidence ledger. |
+| `src/parser_agent/indexing.py` | Grok/Family/parser embeddings, semantic и lexical search. |
+| `src/parser_agent/observability.py` | Logging setup и Temporal activity interceptor. |
+| `src/parser_agent/activities/__init__.py` | Экспорт activity classes. |
+| `activities/interpretation.py` | Evidence analysis и подтверждение observed values. |
+| `activities/search.py` | Candidate search и fallback. |
+| `activities/execution.py` | Фактическое исполнение и coverage существующих кандидатов. |
+| `activities/decision.py` | Предварительное решение, перевод rejected reuse и финальная diff-классификация. |
+| `activities/specification.py` | Semantic/output specification и её semantic validation. |
+| `activities/construction.py` | ReAct-конструирование и самопроверка кандидата. |
+| `activities/verification.py` | Детерминированная проверка нового кандидата и reuse. |
+| `activities/review.py` | Независимый ReAct review нового кандидата/reuse. |
+| `activities/revision.py` | Стабильный family id, revision и RevisionPlan. |
+| `activities/registry.py` | Baseline и сохранение ревизии. |
+| `activities/acceptance.py` | Created/reused/unknown, research results и evidence ledger. |
+| `src/parser_agent/parsing/__init__.py` | Пакет исполнителей без собственной логики. |
+| `src/parser_agent/parsing/grok.py` | Grok compile/execute/layers/examples/schema/constraints. |
+| `src/parser_agent/parsing/pipeline.py` | Grok/CEF/CSV/KV pipeline и probes. |
+| `tests/test_evaluation.py` | Diff, ICMP regression, optional/static fields и offsets. |
+| `tests/test_workflow.py` | Temporal false-reuse/review/evidence scenarios. |
+| `tests/test_stage_workflow.py` | Изолированные StageWorkflow, whitelist, input validation и JSON output files. |
+
+При изменении назначения файла обновляйте эту таблицу и соответствующие документы в `docs/`.

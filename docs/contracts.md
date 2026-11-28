@@ -1,0 +1,294 @@
+# Контракты данных
+
+Все модели находятся в `src/parser_agent/contracts.py` и наследуют `ContractModel` с `extra="forbid"`. Любое неизвестное поле в ответе модели или входе вызывает `ValidationError`. Это относится и к финальному JSON ReAct-агента.
+
+## Вход
+
+### `SourceConfig`
+
+| Поле | Тип/умолчание | Смысл |
+|---|---|---|
+| `default_year` | `int | None`, 1..9999 | Внешний год для источника без года. Передаётся модели в JSON; детерминированный parsing его не применяет. |
+| `timezone` | `str | None` | Внешняя timezone источника. Передаётся модели; автоматического преобразования времени нет. |
+
+### `RawObservation`
+
+| Поле | Тип/умолчание | Смысл |
+|---|---|---|
+| `raw` | непустая строка | Полная исходная запись без изменений. |
+| `source` | `SourceConfig()` | Внешние сведения об источнике. |
+| `target` | `"research"` | Целевой режим. В текущем workflow не используется для выбора другого исполнителя. |
+
+Создаётся CLI и является единственным аргументом workflow.
+
+## Предварительная интерпретация
+
+### `InitialInterpretation`
+
+| Поле | Тип | Назначение/потребитель |
+|---|---|---|
+| `summary` | непустая строка | Краткое описание события. |
+| `envelope` | `str | None` | Наблюдаемый конверт. |
+| `payload` | `str | None` | Наблюдаемое тело. |
+| `identifiers` | `list[str]` | Наблюдаемые идентификаторы для предварительного решения. |
+| `stable_identifiers` | `list[str]` | Только стабильные ключи события; используются для нового family id. |
+| `observed_values` | `list[ObservedValue]` | Независимо наблюдаемые значения для coverage. |
+| `participants` | `list[str]` | Участники события. |
+| `action` | `str | None` | Действие. |
+| `result` | `str | None` | Результат действия. |
+| `uncertainties` | `list[str]` | При непустом списке и неуспешных кандидатах приводит к `unknown`. |
+| `search_query` | непустая строка | Запрос в `search.run`. |
+
+### `ObservedValue` и `ValueOccurrence`
+
+ObservedValue содержит exact `value`, capture-safe `proposed_name` по `[A-Za-z_][A-Za-z0-9_]*`, `meaning`, `confidence`, `parser_requirement`, вычисленные runner `occurrences` и `ambiguous_location`. LLM не вычисляет offsets. `required_output` и `optional_output` обязаны быть materialized; `free_text`/`unknown` не скрывают известную семантику.
+
+ValueOccurrence содержит неотрицательные `start/end`, полученные детерминированным поиском. Повторность отмечается на уровне значения и не блокирует однозначно проверенный capture.
+
+## Поиск и исполнение существующих кандидатов
+
+### `CandidateReference`
+
+- `family_id: str` — непустой идентификатор;
+- `revision: int >= 1` — точная ревизия;
+- `score: float | None` — поисковый score, не доказательство совпадения.
+
+### `CandidateSet`
+
+- `query: str` — фактический запрос;
+- `candidates: list[CandidateReference]` — кандидаты для исполнения.
+
+### `ParserResult`
+
+| Поле | Тип | Смысл |
+|---|---|---|
+| `ok` | bool | Полный успех исполнения. |
+| `captures` | `dict[str,str]` | Извлечённые строковые значения. |
+| `residual` | строка, по умолчанию пустая | Неразобранный остаток. |
+| `error` | `str | None` | Ошибка исполнения. |
+| `trace` | `list[dict]` | Детали слоёв/стадий. |
+| `failed_layer` | `str | None` | Имя неуспешного слоя или стадии. |
+
+### `CandidateEvidence`
+
+- `candidate: CandidateReference` — исполненная ревизия;
+- `matched: bool` — `result.ok && validation.ok && coverage.ok`;
+- `parser_result: ParserResult` — фактический результат;
+- `coverage: CoverageReport` — покрытые поля и CoverageIssue;
+- `record: dict[str,str]` — materialized captures, raw и static equals;
+- `issues: list[str]` — ошибки схемы, ограничений, residual и coverage.
+
+### `CoverageReport` и `CoverageIssue`
+
+CoverageReport содержит `ok`, `covered_fields`, `issues`. CoverageIssue содержит стабильный `code`, `message`, optional `field` и `evidence_value`. Типичные коды: `observed_field_not_declared`, `required_output_contract_mismatch`, `uncovered_observed_field`.
+
+## Решение
+
+`DecisionKind = reuse | extend_layer | new_variant | new_family | unknown`.
+
+### `ResearchDecision`
+
+| Поле | Обязательность | Использование |
+|---|---|---|
+| `kind` | всегда | Ветвление workflow. |
+| `family_id` | опционально | Существующая Family для reuse/расширения. |
+| `revision` | `int >= 1` или null | Выбранная ревизия; для новой ревизии планировщик прибавляет 1. |
+| `baseline` | `CandidateReference | None` | Признак загрузки baseline. |
+| `reason` | непустая строка | Причина решения; попадает в feedback при unknown. |
+
+Pydantic не требует family_id/revision для конкретного kind; согласованность обеспечивает `DecisionActivity`.
+
+## Семантическая спецификация
+
+### `StructureLayer`
+
+- `path: str` — уникальный логический путь;
+- `format: str` — формат содержимого;
+- `role: envelope | payload | value`;
+- `transform: str | None` — преобразование к содержимому;
+- `confidence: observed | inferred | hypothesis`.
+
+### `RecordField`
+
+- `name: str` — capture-safe имя `[A-Za-z_][A-Za-z0-9_]*`; точки, `@` и taxonomy-имена запрещены;
+- `category: static | dynamic`;
+- `type: str` — логический тип;
+- `required: bool`;
+- `source: str` — путь или источник значения.
+
+Типизированной проверки «source обязан существовать в structure» в Pydantic нет: это требование промпта спецификации.
+
+### `FormatFeature`
+
+- `property: str` — свойство формата;
+- `implication: str` — следствие для разбора.
+
+### `Pitfall`
+
+- `name: str`;
+- `mechanism: str` — механизм ошибки;
+- `remediation: str` — способ разрешения.
+
+### `SemanticSpecification`
+
+| Поле | Тип |
+|---|---|
+| `essence` | непустая строка |
+| `structure` | `list[StructureLayer]` |
+| `strategy` | `list[str]` |
+| `record_schema` | `list[RecordField]` |
+| `format_features` | `list[FormatFeature]` |
+| `pitfalls` | `list[Pitfall]` |
+
+Спецификация сохраняется целиком в ревизии и используется для идентичного ответа при `reuse`.
+
+## Парсер
+
+### `GrokPattern`
+
+- `name`, `definition`, `description` — непустые строки;
+- `positive_examples`, `negative_examples` — списки строк, по умолчанию пустые.
+
+Требование хотя бы одного положительного/отрицательного примера задаётся также `save_grok_pattern`; сам контракт допускает пустые списки. Независимый `verification.run` вызывает `grok.validate_patterns` для всех Grok-конструкций кандидата и проверяет определения на конфликт с глобальным реестром.
+
+### `GrokLayer`
+
+- `name: str`;
+- `source: str`;
+- `pattern: str`.
+
+### `PipelineStage`
+
+- `name: str`;
+- `codec: grok | cef | csv | kv`;
+- `source: str`;
+- `params: dict[str,Any]`.
+
+### `FieldConstraint`
+
+| Поле | Семантика |
+|---|---|
+| `field` | Capture/поле, к которому относится правило. |
+| `equals` | Ожидаемое стабильное значение; `None` означает отсутствие проверки равенства. |
+| `allowed_when` | Если поле присутствует, другие captures должны иметь одно из перечисленных значений. |
+| `required_when` | Если все условия совпали, поле обязано быть непустым. |
+| `description` | Смысловое обоснование. |
+
+### `ParserDefinition`
+
+| Поле | Grok | Pipeline |
+|---|---|---|
+| `kind` | `grok` | `pipeline` |
+| `patterns` | Полный набор определений | Обязан быть пустым |
+| `layers` | Непустой список | Обязан быть пустым |
+| `stages` | Обязан быть пустым | Непустой список |
+| `constraints` | Допустимы | Допустимы |
+
+`model_validator` отклоняет смешение режимов. Для Grok patterns могут быть пустыми только если layers не ссылаются на именованные паттерны.
+
+## Наблюдения и baseline
+
+### `Observation`
+
+- `raw: str` — непустая исходная строка;
+- `expected: dict[str,str|int|float|bool]` — ожидаемые captures; фактическое строковое значение сравнивается с `str(expected)`.
+
+### `ParserBaseline`
+
+Содержит `kind`, Grok `layers`, `patterns` в форме имя→definition, pipeline `stages`, прежние `record_schema`, `observations` и `constraints`. Если прежняя схема пуста, проверка использует схему кандидата.
+
+## Кандидат и проверка
+
+### `FamilyDescription`
+
+Шесть обязательных непустых строк: `summary`, `event_semantics`, `envelope_and_payload`, `dispatch`, `applicability`, `exclusions`. Описывает стабильное семейство, а не одну ревизию.
+
+### `ParserDescription`
+
+Шесть обязательных непустых строк: `summary`, `input_contract`, `layering`, `output_contract`, `revision_reason`, `regression_and_limitations`.
+
+### `ParserCandidate`
+
+- `parser: ParserDefinition`;
+- `observations: list[Observation]` — минимум одно;
+- `family_description: FamilyDescription`;
+- `parser_description: ParserDescription`.
+
+### `VerificationReport`
+
+- `ok: bool` — кандидат и baseline успешны;
+- `candidate: list[dict]` — результат по каждому observation;
+- `baseline: list[dict]` — результаты прежнего parser;
+- `issues: list[str]` — общие причины вроде `candidate_validation_failed`.
+
+Детальные ошибки captures находятся внутри элементов `candidate`/`baseline`, а не только в верхнеуровневом `issues`.
+
+## Независимый review
+
+### `ReviewIssue`
+
+`area=analysis|specification|parser|candidate_selection`, стабильный `code`, `message` и `evidence`. Area определяет владельца следующего исправления.
+
+### `ReviewReport`
+
+`accepted`, непустой `summary`, `issues`. Accepted с issues, rejected без issues и accepted при verification.ok=false отклоняются runner.
+
+### `ReviewRequest`
+
+Объединяет RawObservation, InitialInterpretation, ResearchDecision, SemanticSpecification, ParserCandidate, VerificationReport и признак `reuse`. Используется одним независимым reviewer invocation.
+
+## Сохранение
+
+### `RevisionPlan`
+
+- `family_id: str`, `revision: int >= 1`;
+- `parser: ParserDefinition`;
+- `specification: SemanticSpecification`;
+- `record_schema: list[RecordField]`;
+- `evidence: list[str]`, минимум одна строка;
+- `family_description`, `parser_description`;
+- `verification: VerificationReport`.
+
+### `StoredRevision`
+
+- `family_id`, `revision`;
+- `status: saved | unchanged`;
+- `content: dict` — сериализованное содержимое ревизии;
+- `indexed: bool` — результат `family_indexed and parser_indexed`; для unchanged ревизии ensure повторяется, поэтому значение отражает фактическое состояние индексации.
+
+## Ответ
+
+### `Response`
+
+Состоит из всех полей `SemanticSpecification` плюс `parser: ParserDefinition`. Не содержит family/revision: они находятся в `ResearchOutcome`.
+
+### `ResearchOutcome`
+
+| Поле | Смысл |
+|---|---|
+| `status` | `reused`, `created`, `unknown`, `failed`; последний текущий workflow не возвращает. |
+| `response` | Полный Response для created/reused, иначе null. |
+| `family_id`, `revision` | Выбранная ревизия для created/reused. |
+| `research_id` | ID строки `research_results` для created/reused. |
+| `reason` | Причина unknown. |
+| `error` | Зарезервировано; текущий workflow передаёт ошибки через исключения. |
+
+## Наблюдение и ошибки
+
+### `WorkflowProgress`
+
+- `current_stage="queued"`;
+- `completed_stages: list[str]`;
+- `decision: DecisionKind | None`;
+- `repair_iteration: int >= 0`.
+
+Список может содержать повторные `construction.run`/`verification.run`, потому что отражает каждый успешный вызов.
+
+### `StageError`
+
+- `stage`, `code`, `message` — обязательные непустые строки;
+- `evidence: list[str]`;
+- `recovery: str | None`;
+- `retryable: bool = false`.
+
+`StageFailure` оборачивает эту модель в Python-исключение. `retryable` не настраивает Temporal автоматически.

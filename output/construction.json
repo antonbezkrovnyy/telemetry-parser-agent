@@ -1,0 +1,260 @@
+{
+  "parser": {
+    "kind": "grok",
+    "patterns": [
+      {
+        "name": "SYSLOG_PRI",
+        "definition": "(?:19[01]|1[0-8]\\d|[1-9]?\\d)",
+        "description": "RFC3164 syslog PRI value: an unsigned decimal integer from 0 through 191 inside angle brackets. It bounds the value so out-of-range headers such as 999 cannot match; it has no capture groups.",
+        "positive_examples": [
+          "0",
+          "132",
+          "191"
+        ],
+        "negative_examples": [
+          "192",
+          "999",
+          "-1"
+        ]
+      },
+      {
+        "name": "ASA_TIMESTAMP",
+        "definition": "(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\\s+\\d{1,2}\\s+\\d{4}\\s+\\d{2}:\\d{2}:\\d{2}",
+        "description": "Cisco ASA syslog timestamp as emitted with an explicit four-digit year: three-letter English month, day (space padded allowed), year, then HH:MM:SS. It intentionally carries no timezone offset and no capture groups.",
+        "positive_examples": [
+          "Feb 12 2023 13:00:30",
+          "Feb  2 2023 00:00:00",
+          "Dec 31 2024 23:59:59"
+        ],
+        "negative_examples": [
+          "Feb 12 13:00:30",
+          "2023-02-12 13:00:30",
+          "Feb 12 2023 13:00"
+        ]
+      },
+      {
+        "name": "IPV4",
+        "definition": "(?:(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)\\.){3}(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)",
+        "description": "Dotted-quad IPv4 address with octet range checking (0-255); no leading-zero suppression, no prefix/CIDR suffix, and no capture groups so it can be bound to any field.",
+        "positive_examples": [
+          "10.11.200.67",
+          "191.189.210.52",
+          "131.9.85.43",
+          "0.0.0.0"
+        ],
+        "negative_examples": [
+          "999.1.1.1",
+          "1.2.3",
+          "10.11.200.67.5",
+          "10.11.200"
+        ]
+      },
+      {
+        "name": "ASA_ACL_NAME",
+        "definition": "[A-Za-z0-9_][A-Za-z0-9_.:-]*",
+        "description": "Cisco ASA access-list name token: starts with an alphanumeric or underscore and continues with alphanumerics, underscore, dot, colon or hyphen. No space, slash, arrow or parentheses are permitted, so the token stops at the access-list verdict or endpoint boundary and a trailing underscore is preserved.",
+        "positive_examples": [
+          "CSM_FW_ACL_",
+          "outbound_acl",
+          "acl-1"
+        ],
+        "negative_examples": [
+          "-dash_first",
+          "/iface",
+          "a->b"
+        ]
+      },
+      {
+        "name": "ASA_VERDICT",
+        "definition": "(?:denied|permitted|allowed|dropped)",
+        "description": "Cisco ASA access-list verdict word that follows the access-list name in message 106100; it is a closed set of full words, never a truncated stem such as 'deny' or 'permit'.",
+        "positive_examples": [
+          "denied",
+          "permitted"
+        ],
+        "negative_examples": [
+          "blocked",
+          "rejected",
+          "deny"
+        ]
+      },
+      {
+        "name": "ASA_TRANSPORT",
+        "definition": "(?:tcp|udp|icmp|sctp|gre|esp|ah|ip)",
+        "description": "Lowercase transport protocol keyword printed by Cisco ASA between the access-list verdict and the first endpoint; closed vocabulary so a hostname or interface name cannot be captured as the protocol.",
+        "positive_examples": [
+          "tcp",
+          "udp",
+          "icmp"
+        ],
+        "negative_examples": [
+          "http",
+          "icmpv6",
+          "TCP"
+        ]
+      },
+      {
+        "name": "ASA_IFACE",
+        "definition": "[A-Za-z0-9_.:-]+",
+        "description": "Cisco ASA interface alias as it appears in an endpoint expression before the '/': letters, digits, underscore, dot, colon or hyphen. It deliberately excludes '/', '(', ')' and space so the interface token cannot swallow the address or the port.",
+        "positive_examples": [
+          "Outside",
+          "PUB_DMZ",
+          "dmz-1"
+        ],
+        "negative_examples": [
+          "/Outside",
+          "(22)",
+          "Outside/131.9.85.43"
+        ]
+      },
+      {
+        "name": "L4_PORT",
+        "definition": "(?:6553[0-5]|655[0-2]\\d|65[0-4]\\d{2}|6[0-4]\\d{3}|[1-5]\\d{4}|[1-9]\\d{0,3}|0)",
+        "description": "TCP/UDP port number as an unsigned decimal integer from 0 through 65535. The alternatives enforce the upper bound so 65536 and larger values cannot match; it has no capture groups.",
+        "positive_examples": [
+          "0",
+          "22",
+          "14015",
+          "65535"
+        ],
+        "negative_examples": [
+          "65536",
+          "99999",
+          "-1"
+        ]
+      },
+      {
+        "name": "POSINT",
+        "definition": "(?:0|[1-9]\\d*)",
+        "description": "Unsigned decimal integer with no sign, no leading zeros and no upper bound, used for the ASA 'hit-cnt' counter which is a packet count rather than a port number. It has no capture groups.",
+        "positive_examples": [
+          "0",
+          "1",
+          "14015",
+          "1234567890"
+        ],
+        "negative_examples": [
+          "-1",
+          "007",
+          "1.5",
+          "+3"
+        ]
+      },
+      {
+        "name": "HEX32",
+        "definition": "0x[0-9A-Fa-f]{8}",
+        "description": "A 32-bit hexadecimal word written verbatim with a lowercase 0x prefix and exactly eight hexadecimal digits, preserving leading zeros. It has no capture groups and does not convert or normalize the value.",
+        "positive_examples": [
+          "0x6921d058",
+          "0x00000000",
+          "0xFFFFFFFF"
+        ],
+        "negative_examples": [
+          "0x1",
+          "6921d058",
+          "0x6921d0580"
+        ]
+      },
+      {
+        "name": "ASA_SEV_106100",
+        "definition": "4",
+        "description": "Literal Cisco ASA severity digit for syslog message 106100: 4 (warning). Matching the literal digit binds the payload severity to the fixed message-id family rather than accepting any 0-7 digit.",
+        "positive_examples": [
+          "4"
+        ],
+        "negative_examples": [
+          "0",
+          "3",
+          "5"
+        ]
+      },
+      {
+        "name": "ASA_MSG_106100",
+        "definition": "106100",
+        "description": "Literal Cisco ASA message identifier 106100. It is used as a fixed family key and matches only the exact six digits, so records with any other %ASA-<sev>-<id> message id cannot be accepted by this parser.",
+        "positive_examples": [
+          "106100"
+        ],
+        "negative_examples": [
+          "106101",
+          "10610",
+          "0106100"
+        ]
+      }
+    ],
+    "layers": [
+      {
+        "name": "syslog_envelope",
+        "source": "raw",
+        "pattern": "(?<raw_message><%{SYSLOG_PRI:syslog_priority}>%{ASA_TIMESTAMP:event_timestamp}\\s+%{IPV4:syslog_host}\\s+:\\s+(?<payload>%ASA-\\S+:\\s.+))"
+      },
+      {
+        "name": "asa_106100_payload",
+        "source": "payload",
+        "pattern": "(?<asa_message_header>%ASA-%{ASA_SEV_106100:asa_severity}-%{ASA_MSG_106100:asa_message_id}): access-list %{ASA_ACL_NAME:access_list_name} %{ASA_VERDICT:acl_verdict} %{ASA_TRANSPORT:transport_protocol} %{ASA_IFACE:source_interface}/%{IPV4:source_ip}\\(%{L4_PORT:source_port}\\) -> %{ASA_IFACE:destination_interface}/%{IPV4:destination_ip}\\(%{L4_PORT:destination_port}\\) hit-cnt %{POSINT:hit_count}(?: (?<hit_count_marker>[^\\[\\]]+?))?(?: \\[%{HEX32:flow_hash_id}, %{HEX32:flow_hash_id_secondary}\\])?"
+      }
+    ],
+    "stages": [],
+    "constraints": [
+      {
+        "field": "asa_message_id",
+        "equals": "106100",
+        "allowed_when": {},
+        "required_when": {},
+        "description": "The payload must be ASA message 106100; any other %ASA-<sev>-<id> record is not this family, so the literal is also pinned in the layer-2 pattern."
+      },
+      {
+        "field": "asa_severity",
+        "equals": 4,
+        "allowed_when": {},
+        "required_when": {},
+        "description": "Message 106100 is emitted at severity 4 (warning); the same digit is pinned inside the ASA message header so it always agrees with PRI 132 mod 8 = 4."
+      }
+    ]
+  },
+  "observations": [
+    {
+      "raw": "<132>Feb 12 2023 13:00:30 10.11.200.67 : %ASA-4-106100: access-list CSM_FW_ACL_ denied tcp Outside/131.9.85.43(14015) -> PUB_DMZ/191.189.210.52(22) hit-cnt 1 first hit [0x6921d058, 0x00000000]",
+      "expected": {
+        "raw_message": "<132>Feb 12 2023 13:00:30 10.11.200.67 : %ASA-4-106100: access-list CSM_FW_ACL_ denied tcp Outside/131.9.85.43(14015) -> PUB_DMZ/191.189.210.52(22) hit-cnt 1 first hit [0x6921d058, 0x00000000]",
+        "syslog_priority": 132,
+        "event_timestamp": "Feb 12 2023 13:00:30",
+        "syslog_host": "10.11.200.67",
+        "payload": "%ASA-4-106100: access-list CSM_FW_ACL_ denied tcp Outside/131.9.85.43(14015) -> PUB_DMZ/191.189.210.52(22) hit-cnt 1 first hit [0x6921d058, 0x00000000]",
+        "asa_message_header": "%ASA-4-106100",
+        "asa_severity": 4,
+        "asa_message_id": "106100",
+        "access_list_name": "CSM_FW_ACL_",
+        "acl_verdict": "denied",
+        "transport_protocol": "tcp",
+        "source_interface": "Outside",
+        "source_ip": "131.9.85.43",
+        "source_port": 14015,
+        "destination_interface": "PUB_DMZ",
+        "destination_ip": "191.189.210.52",
+        "destination_port": 22,
+        "hit_count": 1,
+        "hit_count_marker": "first hit",
+        "flow_hash_id": "0x6921d058",
+        "flow_hash_id_secondary": "0x00000000"
+      }
+    }
+  ],
+  "family_description": {
+    "summary": "RFC3164-style Cisco ASA syslog record carrying the %ASA-4-106100 access-list flow-logging message, split into a syslog envelope (PRI, explicit-year ASA timestamp, emitting device) and an ASA payload (ACL name, verdict, protocol, two '<iface>/<ipv4>(<port>)' endpoints joined by '->', a 'hit-cnt <n>' counter with free-text marker and a bracketed pair of 32-bit hex words).",
+    "event_semantics": "One packet-flow accounting event for a single ASA access-list entry: the flow from source endpoint 131.9.85.43:14015 to destination endpoint 191.189.210.52:22 over tcp was denied by access-list CSM_FW_ACL_, and the ACE counter recorded hit-cnt 1 with the 'first hit' marker, i.e. the first packet of a newly created flow entry. The bracketed hex pair is ASA-internal flow/hash bookkeeping and is not an event key. Severity 4 (warning) applies both as PRI 132 mod 8 and as the digit inside the message header.",
+    "envelope_and_payload": "Envelope is the syslog header '<132>Feb 12 2023 13:00:30 10.11.200.67' terminated by the ' : ' separator (a space precedes the colon); the payload is everything after that separator, starting at '%ASA-4-106100:'. Layer 1 keeps the whole line verbatim in raw_message, binds PRI, timestamp and host positionally and hands the payload substring to layer 2, which never re-reads the header.",
+    "dispatch": "Dispatch on the syslog header shape plus the literal ASA message family '%ASA-4-106100:': a record matches this family only when the payload after the colon begins with 'access-list <name> <verdict> <protocol> <iface>/<ipv4>(<port>) -> <iface>/<ipv4>(<port>) hit-cnt <n>'. Other ASA messages such as 106023 use a completely different body ('Deny tcp src ... dst ... by access-group') and are rejected because layer 2 must match the payload in full.",
+    "applicability": "Applies to Cisco ASA/PIX-style devices configured for access-list flow logging with message 106100 at severity 4, where the header uses the ASA timestamp variant with an explicit four-digit year and the host/payload boundary is ' : '. Interface aliases and ACL names are device-local configuration strings and are carried through opaquely.",
+    "exclusions": "Excludes ASA 106023 per-packet deny records, 106100 bodies without the 'access-list' grammar (e.g. different verdict/protocol ordering), RFC5424 or ISO-8601 timestamped headers, headers with no explicit year (year defaulting is out of scope), BSD hosts whose payload lacks the '%ASA-' program token, and any mapping of 'Outside'/'PUB_DMZ' to trust zones or of the hex pair to a stable event identifier."
+  },
+  "parser_description": {
+    "summary": "Two-layer Grok parser: layer 1 splits the ASA syslog envelope from the payload and keeps the raw line verbatim; layer 2 parses the %ASA-4-106100 ACL body with literal family pinning, closed vocabularies for verdict and protocol, and literal-anchored counter and hash captures.",
+    "input_contract": "A single-line record of the form '<PRI>MMM D YYYY HH:MM:SS <ipv4> : %ASA-4-106100: access-list ...'. The record must be complete and unmodified; both layers are anchored full matches so any extra or missing text fails the parse instead of being silently dropped. No timezone offset and no default year are supplied or inferred.",
+    "layering": "Layer 'syslog_envelope' (source raw) captures raw_message around the whole line, then PRI inside '<...>' as syslog_priority, ASA_TIMESTAMP as event_timestamp, IPV4 as syslog_host, and the remainder after ' : ' as payload. Layer 'asa_106100_payload' (source payload, the immediate previous layer's capture) matches the ASA header as '%'ASA-4-106100 ':' (capturing asa_message_header with the literal severity 4 and message id 106100 inside it) followed by 'access-list <name> <verdict> <proto> iface/ipv4(port) -> iface/ipv4(port) hit-cnt <n> [marker] [0x........, 0x........]'.",
+    "output_contract": "Emits raw_message, syslog_priority (integer 0-191), event_timestamp (naive ASA timestamp string), syslog_host (ipv4), payload (verbatim ASA body), asa_message_header, asa_message_id ('106100' pinned), access_list_name (trailing underscore preserved), acl_verdict, transport_protocol, source_interface, source_ip, source_port, destination_interface, destination_ip, destination_port, hit_count, and the optional asa_severity, hit_count_marker (free text kept verbatim, not a boolean), flow_hash_id and flow_hash_id_secondary (verbatim '0x' plus eight hex digits, leading zeros kept). Zero residual is required.",
+    "revision_reason": "Initial candidate for this family: no prior parser revision and no stored baseline were available, so the layers, atoms and constraints were built from the observed record and the analysed envelope/payload structure, reusing the registry atoms SYSLOG_PRI, ASA_TIMESTAMP, IPV4, ASA_ACL_NAME, ASA_VERDICT, ASA_TRANSPORT, ASA_IFACE, L4_PORT, HEX32, ASA_SEV_106100 and ASA_MSG_106100 and adding only the missing unbounded counter atom POSINT through save_grok_pattern.",
+    "regression_and_limitations": "Verified by execution (zero residual, all captures exact) and by independent evaluation of the single observation against every required and optional expected value, plus a negative check in which an ASA 106023 body failed layer 2 with no_match. Limitations: hit-cnt is captured by literal anchoring only, so a record whose marker text ran without a following '[' would keep the marker inside hit_count_marker up to end of line; the interval-variant wording is unverified; the semantics of the second hex word (0x00000000) remain hypothesis-level per open feedback 1, so neither word is promoted to an identifier; the timestamp has no zone and is preserved naive; interface aliases remain opaque. The parser refuses other %ASA message ids by design rather than parsing them generically."
+  }
+}

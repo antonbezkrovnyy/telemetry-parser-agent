@@ -1,0 +1,12 @@
+{
+  "observation": {
+    "raw": "<132>Feb 12 2023 13:00:30 10.11.200.67 : %ASA-4-106100: access-list CSM_FW_ACL_ denied tcp Outside/131.9.85.43(14015) -> PUB_DMZ/191.189.210.52(22) hit-cnt 1 first hit [0x6921d058, 0x00000000]",
+    "source": {
+      "default_year": null,
+      "timezone": null
+    },
+    "target": "research"
+  },
+  "previous_analysis": null,
+  "review": null
+}

@@ -1,0 +1,139 @@
+# Аудит переноса исходного parser-агента
+
+Сравнение относится к исходным `agent.py`, `tools.py`, `storage.py`, `semantic.py`, `validation.py`, `prompts.py` и новому Temporal-репозиторию. Это снимок после восстановления Grok registry и связанных проверок.
+
+## Полностью сохранено или восстановлено
+
+| Возможность исходника | Текущая реализация |
+|---|---|
+| ReAct с native tool calls | `create_agent` на интерпретации, спецификации и конструировании. |
+| Тот же ChatDeepSeek | `streaming=True`, temperature=0, отключённый HTTP timeout, native tools. |
+| Логирование tool calls | Middleware пишет имя/status/duration; дополнительно есть activity и CLI progress logs. |
+| Middleware ошибок tools | ValidationError и другие исключения возвращаются модели как ToolMessage. |
+| `current_time`, веб-поиск | Перенесены. |
+| `probe_format`, `try_parse` | Перенесены с теми же CEF/CSV/KV/Grok исполнителями. |
+| Grok execute/validate/evaluate | Перенесены для слоёв, схемы, constraints, observations и baseline. |
+| Pipeline execute/validate/evaluate | Перенесены. |
+| Глобальный Grok registry | Восстановлены таблица, полные описания, examples, dependencies, save/get/search. |
+| Семантический Grok поиск | Восстановлен отдельный `grok:<name>` index; без провайдера есть lexical fallback. |
+| Проверка Grok examples | `save_grok_pattern` и независимая verification вызывают `validate_patterns`. |
+| Глобальные конфликты Grok | Verification и registry.save проверяют definition; явный save контролирует полную глобальную запись. |
+| Поиск Family | Сохранён semantic search и fallback на последние ревизии. |
+| Отдельный поиск parser revisions | Восстановлен `parser:<family>@<revision>` index и `semantic_search_parsers`. |
+| `list/get_parser_family` | Перенесены; запись дополнительно содержит полную спецификацию. |
+| `get_parser_research` | Теперь читает сохранённую спецификацию напрямую, без поиска по всем research results. |
+| Family/Parser descriptions | Шесть полей каждого описания сохраняются и индексируются. |
+| Feedback report/list/get | Восстановлены `report_feedback`, `list_open_feedback`, `get_feedback`. |
+| Dynamic source validation | Проверяется в specification runner и повторно в independent verification. |
+| Исполнение на исходном RAW | Обязательное первое Observation и независимая verification. |
+| Регрессия baseline | Сохранена для extend/new_variant. |
+| Результаты исследований | Сохраняются с idempotency operation_id. |
+
+## Намеренно изменено архитектурно
+
+### Сохранение Family
+
+Исходник разрешал модели вызывать `save_parser_family` и `save_pipeline_family`. Новый агент не даёт модели этих tools. Вместо этого:
+
+```text
+ParserCandidate → verification.run → revision.run → registry.save → acceptance.create
+```
+
+Это не потерянная возможность, а перенос ответственности в контролируемый workflow. `save_grok_pattern` при этом доступен конструктору, а registry.save дополнительно синхронизирует отсутствующие глобальные паттерны.
+
+### Проверка сохранения
+
+Исходный `check_response` после модели сканировал все Families и сравнивал Response с уже сохранённой записью. Новый workflow не сканирует реестр после ответа модели: Typed RevisionPlan сохраняется самим orchestrator, а acceptance получает фактический StoredRevision.content.
+
+### Разделение этапов
+
+Исходный общий набор TOOLS был доступен одному parser-агенту. Теперь действуют наборы 16/18/23 tools для interpretation/specification/construction. Поиск и исполнение существующих кандидатов дополнительно выполняются детерминированными Temporal activities, даже если модель не сделала соответствующий вызов.
+
+### Повторы
+
+Исходный runner мог неограниченно продолжать invalid response/check_response. Теперь есть лимиты:
+
+- 30 ReAct steps;
+- три финальных ответа;
+- три кандидата на independent verification;
+- три Temporal attempts на activity.
+
+### Логи
+
+Исходник мог печатать аргументы и полные Tool results. Новые технические логи намеренно не содержат RAW, аргументы, captures, ответы модели и секреты. Полные данные доступны через Temporal history с соответствующим контролем доступа.
+
+## Не перенесено полностью
+
+### 1. Миграция существующих данных
+
+Схемы восстановлены, но содержимое исходной SQLite не импортируется автоматически. Новый `PARSER_AGENT_DB` начинается пустым, пока не будут сохранены новые паттерны/Families. Старые embeddings также не мигрируются из `semantic_embeddings_v2` в новую таблицу.
+
+Если нужен перенос накопленного реестра, требуется отдельная миграция с отображением старых колонок в новые `parser_json`, `specification_json` и генерацией отсутствующей SemanticSpecification из старых research results.
+
+### 2. Полный feedback lifecycle
+
+В исходнике есть:
+
+- dedup_key и объединение повторных проявлений между запусками;
+- occurrences;
+- family/parser/normalization/mapping references;
+- field, details, needed, blocking;
+- resolved/accepted_uncertainty, resolution и timestamps;
+- `resolve_recovered` после успешной корректировки runner.
+
+В новой версии feedback проще: operation_id обеспечивает идемпотентность внутри run, есть open status, evidence и чтение, но нет полного вышеописанного lifecycle. `blocking` принимается tool и возвращается в ответе, но не хранится в SQLite.
+
+### 3. Интерактивный диалог
+
+Исходный CLI после одной записи мог продолжать читать RAW в цикле. Новый CLI обрабатывает одну запись на вызов и завершается. Это не мешает Temporal workflow, но интерактивный режим не перенесён.
+
+### 4. Batch research
+
+Batch prompts, группировка samples, ResearchBatchResponse и проверка назначения sample_ids не перенесены. Это соответствует более раннему решению не включать пакетную подготовку в текущий агент.
+
+### 5. MP TEXT и другие специализированные агенты
+
+`kind=mp_text`, native capabilities/evaluate/save tools и target-specific validation не входят в текущий generic parser. Normalization, mapping и MP export являются отдельными агентами, а не потерянными этапами parser-агента.
+
+## Исправленные ошибки первоначального Temporal-переноса
+
+- Добавлен native ReAct вместо одноразовой генерации.
+- Добавлены живые CLI/worker/tool logs.
+- Добавлен ограниченный возврат VerificationReport в конструктор.
+- Исправлена передача исходного RAW в конструктор.
+- Восстановлены глобальные Grok definitions и описания.
+- Добавлены pattern examples и registry conflict checks.
+- Восстановлены parser/Grok semantic indexes.
+- Исправлено чтение RecordField из SQLite.
+- Полная спецификация сохраняется для идентичного reuse.
+- Source mismatch исправляется на этапе спецификации, который владеет structure.
+- Temporal Web UI включён: из Compose удалён `--headless`.
+
+## Coverage rework после аудита
+
+После обнаружения ложного reuse через широкий BODY дополнительно реализованы:
+
+- ObservedValue с детерминированными offsets вместо LLM offsets;
+- stable_identifiers отдельно от динамических идентификаторов;
+- materialized record и internal/output capture checks;
+- CoverageReport при создании и reuse;
+- independent reviewer для создания и reuse;
+- repair routing в analysis/specification/construction;
+- финальная diff-классификация extend_layer/new_variant;
+- parser_evidence ledger для каждого принятого применения;
+- общий лимит восьми model invocations;
+- capture-safe source field names, запрещающие ложный mismatch вида `source.ip` против `source_ip`;
+- автоматические тесты в `tests/`.
+
+Envelope/payload остаются аналитическими гипотезами и не служат самостоятельным доказательством extend_layer. Diff выполняется по структуре существующего parser.
+
+## Проверки после восстановления
+
+- Native tool call исходного механизма на реальной модели.
+- Grok save/get/search/semantic fallback/conflict/idempotency.
+- Temporal repair: неверный первый кандидат исправлен на итерации 2.
+- Реальный end-to-end `created` с сохранением Grok и тремя embeddings: Grok, Family, parser.
+- Temporal UI открыт и проверен в браузере: namespace default, страница workflows.
+- Coverage workflow с настоящей LLM: `created`, focused review, Grok registry и parser_evidence.
+- `uv run pytest -q`: 18 passed, включая isolated StageWorkflow, false-reuse/review/evidence и ICMP diff/regression.
+- Изолированный первый этап с настоящей LLM: успешный `output/interpretation.json` за 48 секунд, без Grok/registry/web tools.

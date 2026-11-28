@@ -1,0 +1,219 @@
+# Эксплуатация
+
+## Запуск
+
+```bash
+uv sync
+docker compose up -d
+uv run parser-agent-worker
+```
+
+В другом терминале:
+
+```bash
+uv run parser-agent-run '<полная RAW-запись>'
+```
+
+Temporal UI: `http://localhost:8233`. Остановка локального сервера:
+
+```bash
+docker compose down
+```
+
+`compose.yaml` использует `temporalio/temporal:1.10.1` (Server 1.32.2, Web UI 2.56.4) и запускает `server start-dev`. SQLite находится в `/var/lib/temporal/parser-agent-temporal.db` на named volume `temporal-data`, поэтому история сохраняется при пересоздании контейнера. Healthcheck вызывает `temporal operator cluster health`.
+
+UI 2.56.4 необходим для Chrome 158+: прежняя CSP `strict-dynamic` блокировала startup modules. Исправленная страница использует `script-src 'self'` и дополнительный inline hash. Не откатывайте образ на старый `temporalio/server:1.29.2` с UI 2.42.1. Если старая вкладка осталась открытой, после обновления выполните жёсткое обновление Ctrl+F5.
+
+## Конфигурация
+
+### Действующие настройки
+
+| ENV | Использование |
+|---|---|
+| `TEMPORAL_ADDRESS` | Адрес клиента и worker, по умолчанию `127.0.0.1:7233`. |
+| `TEMPORAL_NAMESPACE` | Namespace, по умолчанию `default`. |
+| `PARSER_AGENT_TASK_QUEUE` | Общая очередь CLI/worker, по умолчанию `parser-agent`. |
+| `PARSER_AGENT_DB` | SQLite реестра, по умолчанию `parser_agent.db`. |
+| `PARSER_AI_MODEL` | ChatDeepSeek model. |
+| `PARSER_AI_BASE_URL` | OpenAI-compatible base URL. |
+| `PARSER_AI_API_KEY` | API key; обязателен для реального провайдера. |
+| `EMBED_API_MODEL/BASE_URL/API_KEY` | Включают embeddings только при наличии всех трёх. |
+
+### Поля, которые сейчас не управляют поведением
+
+`Settings` загружает, но текущий код не использует:
+
+- `PARSER_AI_TIMEOUT_SECONDS`: модель всегда создаётся с `httpx2.Timeout(None)`;
+- `PARSER_AGENT_ACTIVITY_TIMEOUT_SECONDS`: workflow фиксирует 180 секунд;
+- `PARSER_AGENT_MAX_STAGE_ATTEMPTS`: workflow фиксирует `maximum_attempts=3`.
+
+Изменение этих ENV не меняет соответствующие лимиты текущей версии. Embeddings используют собственный timeout 120 секунд и max_retries=2.
+
+## Composition root
+
+`runtime.build_activities`:
+
+1. создаёт `Registry(settings.database)`;
+2. создаёт общий ChatDeepSeek либо принимает injected model;
+3. создаёт activity objects с общим registry/model;
+4. возвращает registry и список из 13 связанных activity-методов.
+
+Worker получает workflows `[ParserAgentWorkflow]`, activities, ThreadPoolExecutor и `ActivityLoggingInterceptor`.
+
+Один Registry использует одно SQLite connection с `check_same_thread=False`. Все публичные операции чтения/записи защищены `RLock`, поскольку sync activities могут выполняться в потоках.
+
+## CLI
+
+### Создание workflow
+
+`execute`:
+
+1. подключается с `pydantic_data_converter`;
+2. создаёт id `parser-agent-<uuid4>`;
+3. вызывает `start_workflow` с `RawObservation(raw=...)`;
+4. сразу логирует `event=workflow_started` и id;
+5. ожидает результат с прогрессом;
+6. логирует completed/failed;
+7. возвращает JSON, который `run_main` печатает в stdout.
+
+### Прогресс
+
+`wait_with_progress` параллельно держит task `handle.result()`. Каждые две секунды:
+
+- вызывает query `ParserAgentWorkflow.progress`;
+- сравнивает состояние с предыдущим;
+- логирует только изменения;
+- проверяет завершение result task.
+
+Каждый query ограничен двумя секундами. Первая ошибка/timeout query логируется только на DEBUG с traceback; ожидание результата продолжается. Это не отменяет сам workflow. При выходе незавершённая локальная task отменяется; это не отменяет Temporal workflow.
+
+Быстрые этапы могут не попасть в отдельный CLI poll. Для гарантированного списка всех вызовов нужны worker logs или Temporal history.
+
+## Логирование
+
+Оба entrypoint вызывают `logging.basicConfig(level=INFO)`. Формат:
+
+```text
+%(asctime)s %(levelname)s %(name)s %(message)s
+```
+
+### `parser_agent.cli`
+
+- workflow started/completed/failed;
+- текущий этап, completed_stages, decision, repair_iteration;
+- worker started/stopped через тот же модуль CLI.
+
+### `parser_agent.activity`
+
+Interceptor пишет для каждой Temporal attempt:
+
+- `event=started|completed|failed`;
+- activity;
+- workflow_id/run_id;
+- attempt;
+- duration_ms;
+- exception traceback при failed.
+
+### `parser_agent.tools`
+
+Middleware пишет:
+
+- `event=tool_started`;
+- `event=tool_completed`;
+- tool, status, duration_ms.
+
+### `parser_agent.llm`
+
+При невалидном финальном JSON пишется WARNING с stage, response attempt и max attempts.
+
+### Что не логируется намеренно
+
+- аргументы activities/tools;
+- RAW и captures;
+- содержимое ToolMessage;
+- финальные ответы модели;
+- API keys.
+
+HTTP-клиенты и библиотеки могут иметь собственные INFO logs с URL/status. Traceback внешнего сервиса может содержать техническое сообщение провайдера.
+
+Уровень и формат логов через ENV сейчас не настраиваются. Файлового или внешнего log exporter нет.
+
+## Retry и лимиты
+
+| Механизм | Когда срабатывает | Лимит | Получает новые замечания? |
+|---|---|---|---|
+| Temporal activity retry | Исключение, сетевой/инфраструктурный сбой | 3 attempts на вызов activity | Нет, те же аргументы |
+| ReAct tool loop | Модель вызывает tools и исправляет работу | 30 steps; 12 для focused review | Да, ToolMessage |
+| Финальный JSON correction | ValidationError/нет AI text | 3 финальных ответа | Да, ValidationError в HumanMessage |
+| Parser repair | Verification/review rejection | 3 repair iterations | Да, отчёты направляются владельцу |
+| Общий model budget | Каждый model activity invocation | 8 на workflow | Зависит от этапа |
+| Embedding client retry | Внутри OpenAI client | 2 retries | Нет |
+
+Если третий кандидат не прошёл проверку, workflow завершается StageFailure. Сохранение такого кандидата запрещено также в revision.run.
+
+## SQLite
+
+### `parser_families`
+
+Ключ `(family_id, revision)`. JSON-колонки:
+
+- parser_json;
+- specification_json;
+- record_schema_json;
+- evidence_json;
+- family_description_json;
+- parser_description_json;
+- verification_json.
+
+`created_at` заполняется SQLite CURRENT_TIMESTAMP.
+
+### `grok_patterns`
+
+Глобальный реестр атомов: primary key name, definition, description, positive_examples_json, negative_examples_json, created_at. Используется для переиспользования, проверки зависимостей/конфликтов и семантического поиска.
+
+### `parser_evidence`
+
+Каждое принятое создание/reuse: family_id, parser_revision, raw_hash, полный raw, research_id, VerificationReport в coverage_json и created_at. Primary key `(family_id, parser_revision, raw_hash)` предотвращает дубли. Старая ревизия не мутирует.
+
+### `research_results`
+
+- auto increment id;
+- unique nullable operation_id;
+- response_json;
+- created_at.
+
+### `feedback`
+
+- auto increment id;
+- unique nullable operation_id;
+- stage/category/summary;
+- evidence_json;
+- status, по умолчанию `open`;
+- created_at.
+
+Поля `blocking` tool и `resolution` workflow в текущей таблице не хранятся.
+
+### `semantic_embeddings`
+
+- entity_id primary key;
+- model_name;
+- content и content_hash;
+- vector_json.
+
+### Идемпотентность
+
+- Ревизия: primary key + сравнение полного сериализованного содержимого.
+- Research: `<workflow_run_id>:research`.
+- Unknown feedback: `<workflow_run_id>:feedback`.
+- Model feedback: SHA-256 workflow run/activity/category/summary.
+
+## Текущие эксплуатационные ограничения
+
+- Нет команды получения статуса по уже существующему workflow id вне исходного CLI процесса.
+- Нет pause/resume, ручного approve и выбора произвольного этапа через собственный API.
+- Нет heartbeat с детализацией внутри длительного ReAct этапа; Temporal видит activity как единый вызов, хотя worker logs показывают tools.
+- Автоматические тесты находятся в `tests/` и запускаются `uv run pytest -q`; внешняя LLM проверяется отдельно.
+- SQLite подходит локальному worker, но не является распределённым production storage.
+- Сохранение ревизии и embeddings не образуют одну транзакцию; повтор unchanged-плана повторяет ensure и может восстановить индекс.
+- Семантический поиск читает все ревизии и не имеет score threshold/лимита результата.
+- Три timeout/retry ENV, перечисленные выше, пока не подключены к поведению.

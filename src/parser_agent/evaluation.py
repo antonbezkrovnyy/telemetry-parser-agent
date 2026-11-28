@@ -1,0 +1,286 @@
+from parser_agent.contracts import (
+    CandidateEvidence,
+    CandidateReference,
+    CoverageIssue,
+    CoverageReport,
+    InitialInterpretation,
+    Observation,
+    ParserBaseline,
+    ParserDefinition,
+    ParserResult,
+    RecordField,
+    ValueOccurrence,
+    VerificationReport,
+)
+from parser_agent.parsing import grok, pipeline
+
+
+def locate_value(raw: str, value: str) -> list[ValueOccurrence]:
+    occurrences = []
+    position = raw.find(value)
+    while position >= 0:
+        occurrences.append(ValueOccurrence(start=position, end=position + len(value)))
+        position = raw.find(value, position + len(value))
+    return occurrences
+
+
+def analysis_contract_issues(analysis: InitialInterpretation, raw: str) -> list[str]:
+    issues = []
+    names = set()
+    for item in analysis.observed_values:
+        if item.proposed_name in names:
+            issues.append(f"duplicate_observed_field:{item.proposed_name}")
+        names.add(item.proposed_name)
+        if item.confidence == "observed" and item.value not in raw:
+            issues.append(f"observed_value_not_in_raw:{item.proposed_name}")
+    return issues
+
+
+def confirm_analysis(analysis: InitialInterpretation, raw: str) -> InitialInterpretation:
+    confirmed = analysis.model_copy(deep=True)
+    for item in confirmed.observed_values:
+        item.occurrences = locate_value(raw, item.value)
+        item.ambiguous_location = len(item.occurrences) > 1
+    return confirmed
+
+
+def execute_parser(parser: ParserDefinition, raw: str) -> ParserResult:
+    if parser.kind == "pipeline":
+        return ParserResult.model_validate(pipeline.execute_pipeline(parser.stages, raw))
+    patterns = {pattern.name: pattern.definition for pattern in parser.patterns}
+    return ParserResult.model_validate(grok.execute_parser(parser.layers, patterns, raw))
+
+
+def materialize_record(
+    result: ParserResult,
+    record_schema: list[RecordField],
+    constraints,
+    raw: str,
+) -> dict[str, str]:
+    record = {}
+    for field in record_schema:
+        if field.name == "residual":
+            continue
+        if field.name == "raw":
+            record["raw"] = raw
+            continue
+        value = result.captures.get(field.name)
+        if value is not None:
+            record[field.name] = value
+            continue
+        if field.category == "static":
+            constraint = next((rule for rule in constraints if rule.field == field.name and rule.equals is not None), None)
+            if constraint is not None:
+                record[field.name] = str(constraint.equals)
+    return record
+
+
+def assess_coverage(
+    analysis: InitialInterpretation,
+    result: ParserResult,
+    record_schema: list[RecordField],
+    constraints,
+    raw: str,
+) -> CoverageReport:
+    schema = {field.name: field for field in record_schema}
+    record = materialize_record(result, record_schema, constraints, raw)
+    covered = []
+    issues = []
+    for item in analysis.observed_values:
+        if item.confidence != "observed" or item.parser_requirement in {"free_text", "unknown"}:
+            continue
+        name = item.proposed_name
+        field = schema.get(name)
+        if field is None:
+            issues.append(CoverageIssue(
+                code="observed_field_not_declared",
+                field=name,
+                evidence_value=item.value,
+                message="An observed value has no field in the record schema",
+            ))
+            continue
+        if item.parser_requirement == "required_output" and not field.required:
+            issues.append(CoverageIssue(
+                code="required_output_contract_mismatch",
+                field=name,
+                evidence_value=item.value,
+                message="A required observed value is declared optional",
+            ))
+        actual = record.get(name)
+        if actual != item.value:
+            issues.append(CoverageIssue(
+                code="uncovered_observed_field",
+                field=name,
+                evidence_value=item.value,
+                message=f"Observed value is not materialized; actual={actual!r}",
+            ))
+        else:
+            covered.append(name)
+    return CoverageReport(ok=not issues, covered_fields=sorted(set(covered)), issues=issues)
+
+
+def _internal_captures(parser: ParserDefinition) -> set[str]:
+    if parser.kind == "grok":
+        return {layer.source for layer in parser.layers[1:]}
+    internal = set()
+    for stage in parser.stages[1:]:
+        if ".fields." in stage.source:
+            internal.add(stage.source.rsplit(".fields.", 1)[1])
+    return internal
+
+
+def _contract_issues(
+    parser: ParserDefinition,
+    record_schema: list[RecordField],
+    candidate_results: list[dict],
+) -> list[str]:
+    issues = []
+    internal = _internal_captures(parser)
+    schema_names = {field.name for field in record_schema}
+    for result in candidate_results:
+        for capture in result.get("captures", {}):
+            if capture not in schema_names and capture not in internal:
+                issues.append(f"undeclared_output_capture:{capture}")
+    for field in record_schema:
+        if field.name in {"raw", "residual"}:
+            continue
+        values = [result.get("record", {}).get(field.name) for result in candidate_results]
+        present = [value for value in values if value is not None and value != ""]
+        captured = any(field.name in result.get("captures", {}) for result in candidate_results)
+        if field.category == "dynamic" and not captured:
+            issues.append(f"unmaterialized_dynamic_field:{field.name}")
+        if field.category == "static" and not captured:
+            constraint = next(
+                (rule for rule in parser.constraints if rule.field == field.name and rule.equals is not None),
+                None,
+            )
+            if constraint is None:
+                issues.append(f"unmaterialized_static_field:{field.name}")
+        if field.category == "static" and len(set(present)) > 1:
+            issues.append(f"unstable_static_field:{field.name}")
+        if not field.required and not present:
+            issues.append(f"unproven_optional_field:{field.name}")
+    return list(dict.fromkeys(issues))
+
+
+def evaluate_candidate(
+    parser: ParserDefinition,
+    record_schema: list[RecordField],
+    observations: list[Observation],
+    baseline: ParserBaseline | None = None,
+    analysis: InitialInterpretation | None = None,
+    analysis_raw: str | None = None,
+) -> VerificationReport:
+    if parser.kind == "pipeline":
+        evaluation = pipeline.evaluate_observations(
+            parser.stages, record_schema, observations, parser.constraints
+        )
+    else:
+        evaluation = grok.evaluate_observations(
+            parser.layers,
+            {pattern.name: pattern.definition for pattern in parser.patterns},
+            record_schema,
+            observations,
+            parser.constraints,
+        )
+    for observation, result in zip(observations, evaluation["results"], strict=True):
+        parser_result = execute_parser(parser, observation.raw)
+        result["record"] = materialize_record(parser_result, record_schema, parser.constraints, observation.raw)
+        if analysis is not None and observation.raw == analysis_raw:
+            coverage = assess_coverage(analysis, parser_result, record_schema, parser.constraints, observation.raw)
+            result["coverage"] = coverage.model_dump(mode="json")
+            result["ok"] = result["ok"] and coverage.ok
+    issues = _contract_issues(parser, record_schema, evaluation["results"])
+    candidate_ok = bool(evaluation["results"]) and all(result["ok"] for result in evaluation["results"])
+    report = VerificationReport(ok=candidate_ok and not issues, candidate=evaluation["results"], issues=issues)
+    if baseline is not None:
+        if baseline.kind != parser.kind:
+            report.ok = False
+            report.issues.append("baseline_kind_mismatch")
+            return report
+        if baseline.kind == "pipeline":
+            previous = pipeline.evaluate_observations(
+                baseline.stages,
+                baseline.record_schema or record_schema,
+                baseline.observations,
+                baseline.constraints,
+            )
+        else:
+            previous = grok.evaluate_observations(
+                baseline.layers,
+                baseline.patterns,
+                baseline.record_schema or record_schema,
+                baseline.observations,
+                baseline.constraints,
+            )
+        report.baseline = previous["results"]
+        report.ok = report.ok and previous["ok"]
+        if not previous["ok"]:
+            report.issues.append("baseline_regression_failed")
+    if not report.ok and not report.issues:
+        report.issues.append("candidate_validation_failed")
+    return report
+
+
+def assess_candidate(
+    reference: CandidateReference,
+    parser: ParserDefinition,
+    record_schema: list[RecordField],
+    raw: str,
+    analysis: InitialInterpretation,
+) -> CandidateEvidence:
+    result = execute_parser(parser, raw)
+    validation = grok.validate_result(result, record_schema, parser.constraints)
+    coverage = assess_coverage(analysis, result, record_schema, parser.constraints, raw)
+    record = materialize_record(result, record_schema, parser.constraints, raw)
+    issues = [*validation["issues"], *(issue.message for issue in coverage.issues)]
+    return CandidateEvidence(
+        candidate=reference,
+        matched=result.ok and validation["ok"] and coverage.ok,
+        parser_result=result,
+        coverage=coverage,
+        record=record,
+        issues=issues,
+    )
+
+
+def classify_change(
+    candidate: ParserDefinition,
+    record_schema: list[RecordField],
+    baseline: ParserBaseline | None,
+) -> str:
+    if baseline is None:
+        return "new_family"
+    if baseline.kind != candidate.kind or baseline.record_schema != record_schema:
+        return "new_variant"
+    if candidate.constraints != baseline.constraints:
+        return "new_variant"
+    if candidate.kind == "grok":
+        baseline_patterns = baseline.patterns
+        candidate_patterns = {pattern.name: pattern.definition for pattern in candidate.patterns}
+        if baseline.layers == candidate.layers and baseline_patterns.keys() == candidate_patterns.keys():
+            changed = [name for name in candidate_patterns if candidate_patterns[name] != baseline_patterns[name]]
+            if len(changed) == 1:
+                return "extend_layer"
+        if baseline.patterns == candidate_patterns and len(baseline.layers) == len(candidate.layers):
+            changed_layers = [
+                index for index, (previous, current) in enumerate(zip(baseline.layers, candidate.layers, strict=True))
+                if previous != current
+            ]
+            if len(changed_layers) == 1:
+                previous = baseline.layers[changed_layers[0]]
+                current = candidate.layers[changed_layers[0]]
+                if previous.name == current.name and previous.source == current.source:
+                    return "extend_layer"
+        return "new_variant"
+    if len(baseline.stages) == len(candidate.stages):
+        changed_stages = [
+            index for index, (previous, current) in enumerate(zip(baseline.stages, candidate.stages, strict=True))
+            if previous != current
+        ]
+        if len(changed_stages) == 1:
+            previous = baseline.stages[changed_stages[0]]
+            current = candidate.stages[changed_stages[0]]
+            if previous.name == current.name and previous.source == current.source and previous.codec == current.codec:
+                return "extend_layer"
+    return "new_variant"
