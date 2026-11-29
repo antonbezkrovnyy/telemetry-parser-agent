@@ -536,7 +536,7 @@ def test_registry_cross_family_parser_failure_and_exception_same_slot(tmp_path: 
     )
     with (
         patch.object(registry, "get_by_revision_id", return_value=None),
-        patch.object(registry, "get", side_effect=[None, record, record]),
+        patch.object(registry, "get", side_effect=[None, None, record, record]),
     ):
         assert registry.save_revision(plan).status == "unchanged"
     registry.close()

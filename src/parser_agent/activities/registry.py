@@ -38,7 +38,7 @@ class RegistryActivity:
             stages=parser.stages,
             record_schema=record["record_schema"],
             observations=[
-                Observation(raw=raw) for raw in self.registry.evidence_for(reference.family_id, reference.revision)
+                Observation(raw=raw) for raw in self.registry.baseline_evidence(reference.family_id, reference.revision)
             ],
             constraints=parser.constraints,
         )

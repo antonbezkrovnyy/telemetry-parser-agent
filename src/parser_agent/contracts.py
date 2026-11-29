@@ -367,6 +367,8 @@ class WorkflowProgress(ContractModel):
 class StageRequest(ContractModel):
     stage: str = Field(min_length=1)
     arguments: dict[str, Any] = Field(default_factory=dict)
+    activity_timeout_seconds: float = Field(default=180.0, gt=0)
+    max_stage_attempts: int = Field(default=3, ge=1)
 
 
 class StageResult(ContractModel):

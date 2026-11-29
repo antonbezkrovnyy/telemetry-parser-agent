@@ -30,7 +30,7 @@
 - Family сохраняет workflow, а не модель.
 - `revision_id` — SHA-256 canonical parser/specification/schema/descriptions; одинаковый content дедуплицируется даже при гонке workflow, evidence объединяется без перезаписи ревизии.
 - Перед сохранением parser исполняется на start/middle/end evidence чужих Families; совпадение отклоняется в той же `BEGIN IMMEDIATE` транзакции.
-- Каждое успешное применение записывается в `parser_evidence` без изменения старой ревизии.
+- Каждое успешное применение записывается в `parser_evidence` без изменения старой ревизии; baseline ограничен 100 равномерно распределёнными evidence при полном ledger для аудита.
 - Grok registry хранит полные определения, описания, examples и отдельные embeddings.
 
 ## Полный запуск с нуля
@@ -161,7 +161,7 @@ Verification/review могут вернуть работу в analysis, specific
 
 Модель создаётся как streaming ChatDeepSeek с temperature=0 и отключённым HTTP timeout. Embeddings включаются только при всех трёх `EMBED_API_*`; иначе используется лексический fallback.
 
-`PARSER_AI_TIMEOUT_SECONDS`, `PARSER_AGENT_ACTIVITY_TIMEOUT_SECONDS` и `PARSER_AGENT_MAX_STAGE_ATTEMPTS` загружаются в Settings, но текущий workflow/model runner их не использует. Фактические лимиты описаны в документации.
+`PARSER_AI_TIMEOUT_SECONDS` задаёт HTTP timeout модели. `PARSER_AGENT_ACTIVITY_TIMEOUT_SECONDS` и `PARSER_AGENT_MAX_STAGE_ATTEMPTS` передаются в workflow через input args и применяются к activity timeout/retry; значения по умолчанию — 180 секунд и 3 attempts. Heartbeat отправляется на каждом model response attempt.
 
 ## Безопасность и отказоустойчивость
 
@@ -187,7 +187,7 @@ uv run mypy
 uv run pytest -q --cov=src/parser_agent --cov-branch --cov-report=term-missing
 ```
 
-Mypy использует `strict=true` для исходников и тестов без `ignore_errors`; пакет содержит `py.typed`. `coverage.report.fail_under=100`, `branch=true`; снижение порога и исключение непокрытых строк запрещены. Текущий набор: **335 тестов, 100% line и 100% branch coverage**.
+Mypy использует `strict=true` для исходников и тестов без `ignore_errors`; пакет содержит `py.typed`. `coverage.report.fail_under=100`, `branch=true`; снижение порога и исключение непокрытых строк запрещены. Текущий набор: **345 тестов, 100% line и 100% branch coverage**.
 
 Регрессионный набор включает реальные Temporal test-server workflows и детерминированные проверки:
 
@@ -282,5 +282,8 @@ Mypy использует `strict=true` для исходников и тест�
 | `tests/test_pipeline_edges.py` | Pipeline params, quoting, collisions, source errors и probes. |
 | `tests/test_workflow_edges.py` | Workflow repair, reuse, terminal и acceptance branches без внешних сервисов. |
 | `tests/test_remaining_edges.py` | Дополнительные partial branches и self-contained quality fixtures. |
+| `tests/test_hardening_edges.py` | Ранний input-size guard, non-ASCII percent provenance и атомарный cross-family snapshot re-check. |
+| `tests/test_binding_edges.py` | Top-k coverage.bind и удаление inherited binding по observed_name. |
+| `tests/test_configuration_edges.py` | Workflow/StageWorkflow timeout/attempts, HTTP timeout и heartbeat. |
 
 При изменении назначения файла обновляйте эту таблицу и соответствующие документы в `docs/`.

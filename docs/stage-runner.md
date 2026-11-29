@@ -154,7 +154,7 @@ CLI сразу логирует workflow id вида `parser-stage-<activity>-<u
 - Pydantic validation errors завершают workflow ошибкой.
 - При ошибке activity output не создаётся и не перезаписывается.
 - Если файл с прежним результатом уже существует, ошибка нового запуска оставляет его нетронутым.
-- Temporal activity получает 180 секунд start_to_close и три attempts, как в основном workflow.
+- Temporal activity по умолчанию получает 180 секунд start_to_close и три attempts, как в основном workflow. При необходимости `StageRequest.activity_timeout_seconds` и `max_stage_attempts` переопределяют эти значения через CLI Settings.
 
 Изолированный StageWorkflow не добавляет внешний repair loop: выполняется только логика выбранной activity и её внутренние ReAct/final-response limits.
 

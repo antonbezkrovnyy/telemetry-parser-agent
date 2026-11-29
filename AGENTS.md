@@ -48,7 +48,8 @@ docker compose down
 - `matched` и сохранение требуют исполнения, output contract, observed coverage и independent review. Пустой residual не доказывает полноту.
 - Verification вычисляет extraction-quality issues: opaque_analysis, broad_capture_without_role и structured_terminal_value. Не заменяйте их reviewer judgment. Terminal nested structure >25% RAW проверяется через json.loads/probe_format/ip:port; raw/residual/internal captures исключены.
 - Для каждого stable identifier verification исполняет candidate на фактическом observation.raw и на negative probe с заменой anchor на NUL той же длины. Исходный результат обязан пройти schema/constraints, а negative — перестать проходить. Dispatch обязан содержать anchor либо его наблюдаемое constrained value; отсутствие доказанного anchor и несогласованный dispatch отклоняются как payload_anchor_missing/payload_anchor_incoherent. Не заменяйте это поиском подстроки в сериализованном Grok.
-- При разных analysis/parser именах `coverage.bind` только предлагает CoverageBinding; runner проверяет exact/contains/decomposes по materialized record. Нельзя принимать binding по одному совпадающему value, повторно использовать одно record field, закрывать required mismatch или терять bindings при verification.reuse.
+- При разных analysis/parser именах `coverage.bind` только предлагает CoverageBinding; runner проверяет exact/contains/decomposes по materialized record. Нельзя принимать binding по одному совпадающему value, повторно использовать одно record field, закрывать required mismatch или терять bindings при verification.reuse. В одном evaluation вызываются не более двух coverage.bind с наибольшими scores, чтобы сохранить общий model budget.
+- Наследуемые bindings отбрасываются при record_fields вне новой schema и при точном direct match observed_name/value в materialized record: direct coverage имеет приоритет. Если требуется нормализация значения, binding обязан сохраняться.
 - После rejected alias reuse, если bound observed_name отсутствует в старой schema, specification.run выполняется до первого construction с previous_specification и review. Не создавайте поздний отдельный alignment repair после construction.
 - Workflow передаёт CoverageReport выбранного baseline в verification.run нового candidate, включая repair iterations. Evaluate отбрасывает bindings с target fields вне новой schema; это не должно обходить direct coverage или оставшиеся relation checks.
 - LLM не вычисляет offsets. На первом этапе runner вызывает string search после ответа; модель не вызывает locate_value. Повторные вхождения отмечаются на ObservedValue, без произвольного выбора.
@@ -68,9 +69,10 @@ docker compose down
 - Если у всех candidates пусты `parser_result.captures`, decision.run выбирает new_family даже при uncertainties: расширять нечего. При любом partial capture сохраняется unknown.
 - Parser-агент извлекает наблюдаемый синтаксис, а не нормализует семантику. Не добавлять derived fields, arithmetic relations или semantic consistency gates как acceptance requirements.
 - FamilyDescription описывает стабильный класс события; текущие dynamic IP/ports/timestamps/counters в него не копируются. Construction prompt обязан включать stable identifiers дословно в dispatch и закреплять их parser syntax/equals constraint; одной структурной формулировки недостаточно.
-- Каждое принятое создание/reuse записывается в `parser_evidence`; старая ревизия не мутирует.
+- Каждое принятое создание/reuse записывается в `parser_evidence`; старая ревизия не мутирует. Полный ledger сохраняется для аудита, но baseline получает не более 100 равномерно распределённых evidence, чтобы не превышать Temporal payload limit.
 - `revision_id` вычисляется SHA-256 от canonical JSON parser/specification/record_schema/descriptions без evidence/verification. RevisionPlan проверяет соответствие id содержимому. Одинаковый hash дедуплицируется, evidence объединяется для acceptance; старые NULL вычисляются при чтении без backfill.
-- Перед INSERT нового parser выполняйте cross-family check на representative start/middle/end evidence (максимум 3 на Family) с полной validate_result. `cross_family_match` запрещён. Проверка и INSERT выполняются в BEGIN IMMEDIATE, чтобы race не обходил gate.
+- Перед INSERT нового parser выполняйте cross-family check на representative start/middle/end evidence (максимум 3 на Family) с полной validate_result. `cross_family_match` запрещён. Regex-вычисление и snapshot создаются вне write-lock; BEGIN IMMEDIATE сравнивает snapshot и повторяет check только при изменении реестра, сохраняя атомарность без постоянной блокировки.
+- RAW >1 MiB отклоняется в `ParserAgentWorkflow.run` и `interpretation.run` до вызова модели, а не только в parsing. Это non-retryable `input_too_large` без RAW в логах.
 - Reviewer не имеет save tools и не может принять кандидата при verification failure. Historical baseline observations предназначены для регрессии и могут отличаться от текущего RAW; это не defect. Только confidence=observed required/optional values участвуют в deterministic coverage.
 - `ParserAgentWorkflow` объявлен с `failure_exception_types=[StageFailure]`: исчерпание лимитов обязано завершать workflow, а не бесконечно повторять workflow task. Activity interceptor переводит StageFailure в ApplicationError с StageError details и non_retryable=not retryable.
 - Не печатайте exception messages/tracebacks с input payload в activity logs. Только тип или стабильный код ошибки.
@@ -80,6 +82,7 @@ docker compose down
 - Phoenix использует ручные CHAIN/LLM/TOOL spans и полные activity/agent/model/tool inputs/outputs, включая RAW. Не включайте auto-instrumentation. Явные credentials и Bearer values маскируются рекурсивно; произвольные секреты внутри RAW этим не гарантированно обнаруживаются. Phoenix должен оставаться в контролируемом private/local контуре.
 - Token counts берутся только из фактических usage metadata; отсутствие usage не является нулём и не оценивается.
 - Каждый model response должен получать LLM-span; callback должен закрывать span и при ошибках. Token usage logging/Phoenix не должен менять контракт результата этапа.
+- На каждом model response attempt отправляется `activity.heartbeat({"stage", "attempt"})` без RAW. HTTP timeout берётся из `PARSER_AI_TIMEOUT_SECONDS`.
 
 ## Добавление или изменение этапа
 
@@ -95,7 +98,7 @@ docker compose down
 
 Текущая политика является частью поведения системы:
 
-- activity: до трёх попыток, `start_to_close_timeout` 180 секунд;
+- activity: по умолчанию до трёх попыток и `start_to_close_timeout` 180 секунд; значения передаются в workflow через input args и могут быть переопределены через Settings, без чтения env внутри workflow;
 - повтор activity использует те же входы и не является возвратом на предыдущий этап;
 - `verification.ok=false` возвращает предыдущего кандидата и `VerificationReport` в `construction.run`;
 - разрешены три repair iterations construction/verification/review и не более восьми model activity invocations на workflow, включая coverage.bind; после исчерпания ревизия не сохраняется;

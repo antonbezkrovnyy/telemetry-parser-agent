@@ -1,7 +1,9 @@
 from temporalio import activity
 
-from parser_agent.contracts import InitialInterpretation, RawObservation, ReviewReport
+from parser_agent.contracts import InitialInterpretation, RawObservation, ReviewReport, StageError
+from parser_agent.errors import StageFailure
 from parser_agent.evaluation import analysis_contract_issues, confirm_analysis
+from parser_agent.limits import input_size_error
 from parser_agent.llm import JsonModel, invoke_json
 from parser_agent.registry import Registry
 from parser_agent.tools import tools_for_stage
@@ -19,6 +21,15 @@ class InterpretationActivity:
         previous_analysis: InitialInterpretation | None = None,
         review: ReviewReport | None = None,
     ) -> InitialInterpretation:
+        if error := input_size_error(observation.raw):
+            raise StageFailure(
+                StageError(
+                    stage="interpretation",
+                    code="input_too_large",
+                    message=error,
+                    retryable=False,
+                )
+            )
         system = (
             "Build an independent evidence analysis as a tool-using ReAct agent. "
             "Do not design a final parser and do not save revisions. "

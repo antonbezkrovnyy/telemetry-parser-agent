@@ -120,11 +120,12 @@ ReviewIssue.area направляет следующую итерацию:
 
 ## Лимиты
 
-- Temporal: 180 секунд start_to_close и 3 attempts на activity;
+- Temporal: по умолчанию 180 секунд start_to_close и 3 attempts на activity; значения передаются через workflow input args из Settings;
+- coverage.bind: не более двух кандидатов с наибольшими scores на один evaluation;
 - LangChain recursion: 30 на один agent invocation;
 - финальный JSON: 3 ответа;
 - repair: 3 итерации construction/verification/review;
-- общий budget: 8 модельных activity invocations на workflow, включая coverage.bind.
+- общий budget: 8 модельных activity invocations на workflow, включая coverage.bind; на каждом model response attempt отправляется heartbeat с именем этапа и номером попытки, без RAW.
 
 Превышение лимитов не создаёт ревизию. Ошибки Temporal/инфраструктуры не следует путать со штатным `ok=false`.
 
@@ -132,7 +133,7 @@ ReviewIssue.area направляет следующую итерацию:
 
 `revision_id` вычисляется как SHA-256 canonical JSON с `ensure_ascii=False`, `sort_keys=True` и компактными separators. Входят parser, specification, record_schema, family_description и parser_description. Evidence, verification, family_id и номер revision не входят. RevisionPlan отклоняет supplied id, не соответствующий содержимому.
 
-Registry сохраняет revision_id и unique index. Перед INSERT нового parser выполняется cross-family negative check: start/middle/end evidence (до 3) каждой другой Family проходят execute_parser и полный validate_result. Совпадение возвращает `cross_family_match` без сохранения. Проверка и INSERT атомарны через BEGIN IMMEDIATE, поэтому конкурентный writer не обходит gate. Совпадение hash возвращает unchanged и существующий номер revision, а для acceptance объединяет evidence. Одинаковый `(family_id, revision)` с другим content отклоняется; hash в другой Family — `revision_id_family_mismatch`. Старые записи с NULL получают вычисленный id при чтении без backfill.
+Registry сохраняет revision_id и unique index. Перед INSERT нового parser выполняется cross-family negative check: start/middle/end evidence (до 3) каждой другой Family проходят execute_parser и полный validate_result. Совпадение возвращает `cross_family_match` без сохранения. Regex-вычисление и snapshot семейств/ревизий/representative evidence создаются вне write-lock. В BEGIN IMMEDIATE snapshot сравнивается; повторная проверка выполняется только при его изменении, поэтому конкурентный writer не обходит gate, а обычная вставка не держит lock во время regex. Совпадение hash возвращает unchanged и существующий номер revision, а для acceptance объединяет evidence. Одинаковый `(family_id, revision)` с другим content отклоняется; hash в другой Family — `revision_id_family_mismatch`. Старые записи с NULL получают вычисленный id при чтении без backfill.
 
 ## Evidence ledger
 
@@ -145,7 +146,7 @@ Registry сохраняет revision_id и unique index. Перед INSERT но�
 - VerificationReport в coverage_json;
 - created_at.
 
-Ключ `(family_id, parser_revision, raw_hash)` делает повтор идемпотентным. `registry.baseline` объединяет исходную evidence и ledger для регрессии.
+Ключ `(family_id, parser_revision, raw_hash)` делает повтор идемпотентным. Полный ledger сохраняется для аудита, а `registry.baseline` объединяет исходную evidence и ledger, но возвращает не более 100 равномерно распределённых записей с первой и последней. Это предотвращает превышение Temporal payload limit на зрелом реестре.
 
 ## Наблюдение
 

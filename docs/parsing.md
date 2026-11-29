@@ -193,7 +193,7 @@ CEF:<version>|<device_vendor>|<device_product>|<device_version>|<signature_id>|<
 
 `base64` поддерживает `variant=standard|urlsafe`, строгий alphabet/padding и UTF-8. `percent` декодирует `%HH`, принимает `plus_as_space=true|false` (default false) и отклоняет malformed `%` и invalid UTF-8. Пустой payload допустим.
 
-Каждый decoded codepoint получает ProvenanceSegment mapping на Base64 group или `%HH`/literal sequence. Pipeline компонует maps для Base64→JSON, percent→percent→KV и других вложенных форматов. Duplicate/partial overlap spans разрешены только для `verbatim=false`: encoded groups могут покрывать несколько соседних полей. Verbatim overlaps остаются ошибкой.
+Каждый decoded byte получает ProvenanceSegment mapping на Base64 group или `%HH`/literal sequence. Для многобайтового литерала одна исходная группа повторяется на каждый decoded byte, поэтому Unicode не сдвигает последующие offsets. Pipeline компонует maps для Base64→JSON, percent→percent→KV и других вложенных форматов. Duplicate/partial overlap spans разрешены только для `verbatim=false`: encoded groups могут покрывать несколько соседних полей. Verbatim overlaps остаются ошибкой.
 
 Матрица `tests/test_transforms.py` покрывает все 100 пар `grok/json/xml/csv/kv/cef/leef/cee/syslog/base64/percent` × те же codecs. Каждая пара проверяет значение и `span_issues`, включая source shadowing, escaped headers и nested KV после transforms.
 

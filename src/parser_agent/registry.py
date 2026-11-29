@@ -13,6 +13,7 @@ from parser_agent.parsing import grok
 from parser_agent.revisions import canonical_revision_id
 
 CROSS_FAMILY_EVIDENCE_LIMIT = 3
+BASELINE_EVIDENCE_LIMIT = 100
 
 
 SCHEMA = """
@@ -220,6 +221,14 @@ class Registry:
             ).fetchone()
             return self._record(row) if row else None
 
+    def baseline_evidence(self, family_id: str, revision: int) -> list[str]:
+        evidence = self.evidence_for(family_id, revision)
+        if len(evidence) <= BASELINE_EVIDENCE_LIMIT:
+            return evidence
+        step = (len(evidence) - 1) / (BASELINE_EVIDENCE_LIMIT - 1)
+        indices = sorted({round(index * step) for index in range(BASELINE_EVIDENCE_LIMIT)})
+        return [evidence[index] for index in indices]
+
     def representative_evidence(self, family_id: str, revision: int) -> list[str]:
         evidence = self.evidence_for(family_id, revision)
         if len(evidence) <= CROSS_FAMILY_EVIDENCE_LIMIT:
@@ -242,7 +251,27 @@ class Registry:
                     conflicts.append(f"cross_family_match:{record['family_id']}@{record['revision']}:{raw_hash}")
         return conflicts
 
+    def _cross_family_snapshot(self) -> tuple[tuple[str, int, str, str], ...]:
+        snapshot: list[tuple[str, int, str, str]] = []
+        for record in self.latest():
+            evidence = self.representative_evidence(record["family_id"], record["revision"])
+            evidence_hash = hashlib.sha256(json.dumps(evidence, ensure_ascii=False).encode("utf-8")).hexdigest()
+            snapshot.append((record["family_id"], record["revision"], record["revision_id"], evidence_hash))
+        return tuple(sorted(snapshot))
+
+    def _cross_family_evaluation(self, plan: RevisionPlan) -> tuple[tuple[tuple[str, int, str, str], ...], list[str]]:
+        return self._cross_family_snapshot(), self.cross_family_conflicts(plan)
+
     def save_revision(self, plan: RevisionPlan) -> StoredRevision:
+        evaluation = self._cross_family_evaluation(plan)
+        return self._save_revision_locked(plan, evaluation)
+
+    def _save_revision_locked(
+        self,
+        plan: RevisionPlan,
+        evaluation: tuple[tuple[tuple[str, int, str, str], ...], list[str]],
+    ) -> StoredRevision:
+        snapshot, conflicts = evaluation
         plan_revision_id = plan.revision_id
         if plan_revision_id is None:
             raise ValueError("revision_id_required")
@@ -283,7 +312,8 @@ class Registry:
                 )
                 try:
                     self.connection.execute("BEGIN IMMEDIATE")
-                    conflicts = self.cross_family_conflicts(plan)
+                    if self._cross_family_snapshot() != snapshot:
+                        conflicts = self.cross_family_conflicts(plan)
                     if conflicts:
                         raise ValueError(",".join(conflicts))
                     self.connection.execute(
@@ -368,7 +398,7 @@ class Registry:
             if record is None:
                 return []
             rows = self.connection.execute(
-                "SELECT raw FROM parser_evidence WHERE family_id=? AND parser_revision=? ORDER BY created_at, raw_hash",
+                "SELECT raw FROM parser_evidence WHERE family_id=? AND parser_revision=? ORDER BY created_at, rowid",
                 (family_id, revision),
             ).fetchall()
             return list(dict.fromkeys([*record["evidence"], *(row[0] for row in rows)]))

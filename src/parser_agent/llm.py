@@ -1,6 +1,7 @@
 import json
 import logging
 from collections.abc import Callable
+from contextlib import suppress
 from typing import Any, TypeAlias, TypeVar
 
 import httpx2
@@ -13,6 +14,7 @@ from langchain_core.runnables import RunnableConfig
 from langchain_deepseek import ChatDeepSeek
 from langgraph.errors import GraphRecursionError
 from pydantic import BaseModel, ValidationError
+from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from parser_agent.config import Settings
@@ -44,7 +46,7 @@ def make_model(settings: Settings) -> JsonModel:
             "base_url": settings.model_base_url,
             "api_key": settings.model_api_key,
             "temperature": 0,
-            "timeout": httpx2.Timeout(None),
+            "timeout": httpx2.Timeout(settings.model_timeout_seconds),
             "streaming": True,
             "stream_usage": True,
         }
@@ -114,6 +116,8 @@ def _invoke_json(
     messages: list[AnyMessage | dict[str, Any]] = [HumanMessage(content=human)]
     last_error = None
     for response_attempt in range(1, FINAL_RESPONSE_ATTEMPTS + 1):
+        with suppress(RuntimeError):
+            activity.heartbeat({"stage": stage, "attempt": response_attempt})
         try:
             final_state = agent.invoke(
                 InputAgentState(messages=messages),

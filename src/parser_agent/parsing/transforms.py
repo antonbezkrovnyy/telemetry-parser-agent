@@ -93,9 +93,12 @@ def percent_groups(raw: str, plus_as_space: bool) -> tuple[bytes, list[tuple[int
             continue
         if char == "+" and plus_as_space:
             data.append(32)
+            encoded_width = 1
         else:
-            data.extend(char.encode("utf-8"))
-        groups.append((position, position + 1))
+            encoded = char.encode("utf-8")
+            data.extend(encoded)
+            encoded_width = len(encoded)
+        groups.extend([(position, position + 1)] * encoded_width)
         position += 1
     return bytes(data), groups
 

@@ -41,7 +41,7 @@ Dynamic-поле без capture и static без capture/equals являются
 
 Для исходного RAW вычисляется CoverageReport. При создании каждое observed required/optional значение должно совпасть с same-named materialized record field. Для reuse и наследуемого variant/extension дополнительно допустимы заранее проверенные [CoverageBinding](03a-coverage.md): exact/contains/decomposes заново применяются к фактическому record. Verification нового candidate получает CoverageReport выбранного baseline через optional `coverage`.
 
-Перед применением inherited bindings отбрасываются только те, у которых не все target fields существуют в новой schema. Это удаляет stale aliases после переименования. Оставшиеся bindings заново проходят value/required checks; если observed value осталось без binding, применяется обычное direct same-name правило. `evaluation["ok"]` пересчитывается после coverage; исходный parser ok не может перекрыть coverage failure.
+Перед применением inherited bindings отбрасываются те, у которых не все target fields существуют в новой schema или direct materialized value по `observed_name` уже точно совпадает с observed value. Первое удаляет stale aliases после переименования, второе не даёт старому alias конкурировать с direct same-name coverage, но сохраняет необходимые нормализации вроде `<132>` → `132`. Оставшиеся bindings заново проходят value/required checks; если observed value осталось без binding, применяется обычное direct same-name правило. `evaluation["ok"]` пересчитывается после coverage; исходный parser ok не может перекрыть coverage failure.
 
 ### Extraction quality
 

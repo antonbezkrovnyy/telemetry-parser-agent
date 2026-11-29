@@ -474,13 +474,24 @@ def evaluate_candidate(
         result["ok"] = result["ok"] and not detected_spans
         result["record"] = materialize_record(parser_result, record_schema, parser.constraints, observation.raw)
         if analysis is not None and observation.raw == analysis_raw:
+            applicable_bindings = coverage_bindings
+            if applicable_bindings is not None:
+                applicable_bindings = [
+                    binding
+                    for binding in applicable_bindings
+                    if not any(
+                        item.proposed_name == binding.observed_name
+                        and result["record"].get(binding.observed_name) == item.value
+                        for item in analysis.observed_values
+                    )
+                ]
             coverage = assess_coverage(
                 analysis,
                 parser_result,
                 record_schema,
                 parser.constraints,
                 observation.raw,
-                coverage_bindings,
+                applicable_bindings,
             )
             detected = extraction_quality_issues(
                 parser,
@@ -489,7 +500,7 @@ def evaluate_candidate(
                 record_schema,
                 parser.constraints,
                 observation.raw,
-                coverage_bindings,
+                applicable_bindings,
             )
             coverage.issues.extend(detected)
             coverage.ok = not coverage.issues

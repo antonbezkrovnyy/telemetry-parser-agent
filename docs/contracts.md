@@ -318,7 +318,9 @@ Pydantic не требует family_id/revision для конкретного ki
 Используется изолированным `StageWorkflow`:
 
 - `stage: str` — точное имя activity из whitelist;
-- `arguments: dict[str,Any]` — именованные аргументы. Неизвестные/отсутствующие обязательные имена отклоняются до вызова activity; TypeAdapter восстанавливает вложенные контракты.
+- `arguments: dict[str,Any]` — именованные аргументы. Неизвестные/отсутствующие обязательные имена отклоняются до вызова activity; TypeAdapter восстанавливает вложенные контракты;
+- `activity_timeout_seconds: float = 180`, >0 — start_to_close timeout activity;
+- `max_stage_attempts: int = 3`, >=1 — Temporal maximum attempts.
 
 ### `StageResult`
 

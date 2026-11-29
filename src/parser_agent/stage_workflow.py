@@ -33,8 +33,8 @@ class StageWorkflow:
             request.stage,
             args=arguments,
             result_type=definition.result_type,
-            start_to_close_timeout=timedelta(seconds=180),
-            retry_policy=RetryPolicy(maximum_attempts=3),
+            start_to_close_timeout=timedelta(seconds=request.activity_timeout_seconds),
+            retry_policy=RetryPolicy(maximum_attempts=request.max_stage_attempts),
         )
         self._completed_stages.append(request.stage)
         self._current_stage = "completed"

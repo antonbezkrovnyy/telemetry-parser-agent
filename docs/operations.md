@@ -44,15 +44,9 @@ UI 2.56.4 необходим для Chrome 158+: прежняя CSP `strict-dyna
 | `SEARXNG_BASE_URL` | При web opt-in включает собственный SearXNG и заменяет DDGS в наборе tools. |
 | `SEARXNG_API_KEY` | Необязательный Bearer key для SearXNG; не логируется собственным middleware. |
 
-### Поля, которые сейчас не управляют поведением
+### Таймауты и attempts
 
-`Settings` загружает, но текущий код не использует:
-
-- `PARSER_AI_TIMEOUT_SECONDS`: модель всегда создаётся с `httpx2.Timeout(None)`;
-- `PARSER_AGENT_ACTIVITY_TIMEOUT_SECONDS`: workflow фиксирует 180 секунд;
-- `PARSER_AGENT_MAX_STAGE_ATTEMPTS`: workflow фиксирует `maximum_attempts=3`.
-
-Изменение этих ENV не меняет соответствующие лимиты текущей версии. Embeddings используют собственный timeout 120 секунд и max_retries=2.
+`PARSER_AI_TIMEOUT_SECONDS` задаёт HTTP timeout модели. `PARSER_AGENT_ACTIVITY_TIMEOUT_SECONDS` и `PARSER_AGENT_MAX_STAGE_ATTEMPTS` передаются в workflow через input args и применяются к activity timeout/retry; по умолчанию используются 180 секунд и 3 attempts. `StageRequest` содержит те же optional поля, поэтому старые stage JSON совместимы. На каждом model response attempt отправляется heartbeat с именем этапа и номером попытки, без RAW. Embeddings используют собственный timeout 120 секунд и max_retries=2.
 
 ## Composition root
 
@@ -151,7 +145,7 @@ Phoenix UI доступен на `127.0.0.1:6006`, OTLP export использу�
 
 ## Лимиты разбора
 
-- RAW: не более 1_000_000 UTF-8 bytes;
+- RAW: не более 1_000_000 UTF-8 bytes; превышение отклоняется до первого LLM-вызова в `ParserAgentWorkflow.run` и `interpretation.run` с non-retryable `input_too_large`;
 - Grok layers/pipeline stages: не более 8;
 - JSON/XML nesting depth: не более 16;
 - output fields JSON: не более 1024;
@@ -195,7 +189,7 @@ Phoenix UI доступен на `127.0.0.1:6006`, OTLP export использу�
 
 ### `parser_evidence`
 
-Каждое принятое создание/reuse: family_id, parser_revision, raw_hash, полный raw, research_id, VerificationReport в coverage_json и created_at. Primary key `(family_id, parser_revision, raw_hash)` предотвращает дубли. Старая ревизия не мутирует.
+Каждое принятое создание/reuse: family_id, parser_revision, raw_hash, полный raw, research_id, VerificationReport в coverage_json и created_at. Primary key `(family_id, parser_revision, raw_hash)` предотвращает дубли. Старая ревизия не мутирует. Полный ledger остаётся доступен для аудита, но `registry.baseline` ограничивает выборку 100 равномерно распределёнными evidence, включая первую и последнюю записи, чтобы не превышать Temporal payload limit.
 
 ### `research_results`
 
@@ -242,7 +236,7 @@ uv run mypy
 uv run pytest -q --cov=src/parser_agent --cov-branch --cov-report=term-missing
 ```
 
-Mypy настроен со `strict=true` для исходников и тестов, без `ignore_errors`; пакет содержит `py.typed`. `coverage.report.fail_under=100`, `branch=true`; снижение порога и исключение непокрытых строк не допускаются. Текущий набор: 335 тестов, 100% line и branch coverage.
+Mypy настроен со `strict=true` для исходников и тестов, без `ignore_errors`; пакет содержит `py.typed`. `coverage.report.fail_under=100`, `branch=true`; снижение порога и исключение непокрытых строк не допускаются. Текущий набор: 345 тестов, 100% line и branch coverage.
 
 ## Текущие эксплуатационные ограничения
 
@@ -253,4 +247,3 @@ Mypy настроен со `strict=true` для исходников и тест
 - SQLite подходит локальному worker, но не является распределённым production storage.
 - Сохранение ревизии и embeddings не образуют одну транзакцию; повтор unchanged-плана повторяет ensure и может восстановить индекс.
 - Семантический поиск читает все ревизии и не имеет score threshold/лимита результата.
-- Три timeout/retry ENV, перечисленные выше, пока не подключены к поведению.

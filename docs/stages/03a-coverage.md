@@ -29,7 +29,7 @@ CoverageActivity(model, registry).bind(
 ) -> CandidateEvidence
 ```
 
-Принимается один кандидат, а не весь CandidateSet. Registry читает точную `family_id/revision`, parser, constraints и record_schema. Если сохранённый coverage уже успешен, вход возвращается без LLM.
+Принимается один кандидат, а не весь CandidateSet. Registry читает точную `family_id/revision`, parser, constraints и record_schema. Если сохранённый coverage уже успешен, вход возвращается без LLM. На одну evaluation workflow выбирает не более двух кандидатов с наибольшими scores: это ограничивает расход общего model budget при росте реестра. Остальные кандидаты проходят обычный decision без искусственных bindings.
 
 Выход сохраняет исходные parser_result, record и candidate, но заново вычисляет:
 

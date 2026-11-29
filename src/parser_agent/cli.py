@@ -100,7 +100,7 @@ async def execute(raw: str, settings: Settings) -> str:
     workflow_id = f"parser-agent-{uuid.uuid4()}"
     handle = await client.start_workflow(
         ParserAgentWorkflow.run,
-        RawObservation(raw=raw),
+        args=[RawObservation(raw=raw), settings.activity_timeout_seconds, settings.max_stage_attempts],
         id=workflow_id,
         task_queue=settings.task_queue,
     )
@@ -158,7 +158,13 @@ async def execute_stage(
     settings: Settings,
 ) -> StageResult:
     client = await connect(settings)
-    return await run_stage(client, settings, StageRequest(stage=stage, arguments=arguments), output)
+    request = StageRequest(
+        stage=stage,
+        arguments=arguments,
+        activity_timeout_seconds=settings.activity_timeout_seconds,
+        max_stage_attempts=settings.max_stage_attempts,
+    )
+    return await run_stage(client, settings, request, output)
 
 
 def worker_main() -> None:
