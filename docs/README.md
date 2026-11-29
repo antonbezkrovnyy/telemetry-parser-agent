@@ -8,7 +8,7 @@
 2. [Контракты данных](contracts.md) — все Pydantic-модели, обязательность, производители и потребители.
 3. [Инструменты модели](tools.md) — точные сигнатуры, результаты, побочные эффекты и доступ по этапам.
 4. [Этапы](#этапы) — отдельная страница на каждую activity.
-5. [Исполнение парсеров](parsing.md) — Grok, CEF, CSV, KV, pipeline, схема полей и ограничения.
+5. [Исполнение парсеров](parsing.md) — Grok, JSON, XML, CEF, LEEF, CEE, CSV, KV, syslog, Base64/percent transforms, pipeline, схема полей и ограничения.
 6. [Эксплуатация](operations.md) — настройка, worker, CLI, логи, прогресс, SQLite, embeddings, повторы и ограничения.
 7. [Аудит переноса исходного parser-агента](migration-audit.md) — восстановленные возможности, намеренные отличия и оставшиеся пробелы.
 8. [Изолированный запуск этапа](stage-runner.md) — StageWorkflow, входные JSON, output-файлы и все аргументы activities.
@@ -41,7 +41,7 @@
 - Модель не сохраняет ревизии напрямую.
 - Модельные этапы используют native LangChain tools и получают фактические `ToolMessage`.
 - Результат работы инструмента не считается финальной проверкой: после конструирования всегда выполняется независимая `verification.run`.
-- Поисковый score только ранжирует кандидатов; решение `reuse` принимается после фактического исполнения, coverage/binding, повторной verification и independent review.
+- Поисковый score только ранжирует кандидатов; решение `reuse` принимается после фактического исполнения, coverage/binding, повторной verification, anchor coherence и independent review.
 - Все межэтапные данные типизированы контрактами с `extra="forbid"`.
 - Workflow не выполняет сеть, файлы, SQLite, часы или случайные операции напрямую.
 - Любой новый или изменённый парсер проходит максимум три repair iterations `construction → verification → review`; общий budget — восемь model invocations.

@@ -62,6 +62,11 @@ class DecisionActivity:
                     reason="The existing grammar has proven coverage, but the required output contract changed",
                 )
         if interpretation.uncertainties:
+            if all(not item.parser_result.captures for item in evidence):
+                return ResearchDecision(
+                    kind="new_family",
+                    reason="No candidate provides reusable captures; a new grammar is required",
+                )
             return ResearchDecision(
                 kind="unknown",
                 reason="Existing candidates did not match and interpretation retains uncertainty",

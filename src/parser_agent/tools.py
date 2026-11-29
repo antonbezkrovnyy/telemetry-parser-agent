@@ -212,7 +212,7 @@ def probe_format(raw: Annotated[str, Field(min_length=1)]) -> dict:
 
 @tool
 def try_parse(
-    codec: Annotated[Literal["grok", "cef", "csv", "kv"], Field(description="Codec to execute")],
+    codec: Annotated[Literal["grok", "cef", "csv", "kv", "json", "xml", "leef", "cee", "syslog", "base64", "percent"], Field(description="Codec to execute")],
     raw: Annotated[str, Field(description="Complete input for the codec")],
     params: Annotated[dict[str, Any], Field(description="Explicit codec parameters")] = {},
 ) -> dict:

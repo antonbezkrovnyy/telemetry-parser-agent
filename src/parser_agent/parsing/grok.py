@@ -3,6 +3,8 @@ import ipaddress
 import regex
 
 from parser_agent.contracts import FieldConstraint, GrokLayer, GrokPattern, Observation, ParserBaseline, ParserResult, RecordField
+from parser_agent.limits import input_size_error, stage_count_error
+from parser_agent.provenance import absolute_spans, relative_span
 
 
 GROK_PATTERNS = {}
@@ -41,15 +43,19 @@ def compile_grok(pattern: str, patterns: dict[str, str]) -> regex.Pattern:
 
 
 def run_grok(pattern: str, value: str, patterns: dict[str, str]) -> dict:
+    size_error = input_size_error(value)
+    if size_error:
+        return {"ok": False, "captures": {}, "spans": [], "matched": "", "residual": value, "error": size_error}
     try:
         compiled = compile_grok(pattern, patterns)
         match = compiled.fullmatch(value, timeout=1)
     except Exception as error:
-        return {"ok": False, "captures": {}, "matched": "", "residual": value, "error": str(error)}
+        return {"ok": False, "captures": {}, "spans": [], "matched": "", "residual": value, "error": str(error)}
     if not match:
         return {
             "ok": False,
             "captures": {},
+            "spans": [],
             "matched": "",
             "residual": value,
             "error": "no_match; pattern должен совпасть со всем входом слоя",
@@ -57,6 +63,11 @@ def run_grok(pattern: str, value: str, patterns: dict[str, str]) -> dict:
     return {
         "ok": True,
         "captures": {key: item for key, item in match.groupdict().items() if item is not None},
+        "spans": [
+            relative_span(key, value, *match.span(key), "grok")
+            for key, item in match.groupdict().items()
+            if item is not None
+        ],
         "matched": match.group(0),
         "residual": "",
         "error": None,
@@ -94,24 +105,40 @@ def validate_patterns(patterns: list[GrokPattern]) -> list[str]:
 
 
 def execute_parser(layers: list[GrokLayer], patterns: dict[str, str], raw: str) -> dict:
+    stage_error = stage_count_error(len(layers))
+    if stage_error:
+        return {
+            "ok": False,
+            "captures": {},
+            "spans": [],
+            "trace": [],
+            "failed_layer": None,
+            "residual": raw,
+            "error": stage_error,
+        }
     if not layers:
         return {
             "ok": False,
             "captures": {},
+            "spans": [],
             "trace": [],
             "failed_layer": None,
             "residual": raw,
             "error": "invalid_arguments: layers должен содержать хотя бы один слой",
         }
     captures = {}
+    spans = []
     trace = []
     value = raw
+    char_offset = 0
+    byte_offset = 0
     for index, layer in enumerate(layers):
         expected_source = "raw" if index == 0 else layers[index - 1].name
         if index == 0 and layer.source != "raw":
             return {
                 "ok": False,
                 "captures": captures,
+                "spans": spans,
                 "trace": trace,
                 "failed_layer": layer.name,
                 "residual": value,
@@ -121,6 +148,7 @@ def execute_parser(layers: list[GrokLayer], patterns: dict[str, str], raw: str) 
             return {
                 "ok": False,
                 "captures": captures,
+                "spans": spans,
                 "trace": trace,
                 "failed_layer": layer.name,
                 "residual": value,
@@ -130,11 +158,14 @@ def execute_parser(layers: list[GrokLayer], patterns: dict[str, str], raw: str) 
                 ),
             }
         result = run_grok(layer.pattern, value, patterns)
+        layer_spans = absolute_spans(result["spans"], layer.name, char_offset, byte_offset)
+        spans.extend(layer_spans)
         trace.append({"layer": layer.name, "input": value, **result})
         if not result["ok"]:
             return {
                 "ok": False,
                 "captures": captures,
+                "spans": spans,
                 "trace": trace,
                 "failed_layer": layer.name,
                 "residual": value,
@@ -149,6 +180,7 @@ def execute_parser(layers: list[GrokLayer], patterns: dict[str, str], raw: str) 
             return {
                 "ok": False,
                 "captures": captures,
+                "spans": spans,
                 "trace": trace,
                 "failed_layer": layers[index + 1].name,
                 "residual": value,
@@ -157,10 +189,14 @@ def execute_parser(layers: list[GrokLayer], patterns: dict[str, str], raw: str) 
                     f"вернул captures: {sorted(result['captures'])}"
                 ),
             }
+        source_span = next(span for span in layer_spans if span["field"] == next_source)
+        char_offset = source_span["start"]
+        byte_offset = source_span["byte_start"]
         value = result["captures"][next_source]
     return {
         "ok": not value,
         "captures": captures,
+        "spans": spans,
         "trace": trace,
         "failed_layer": None if not value else layers[-1].name,
         "residual": value,
@@ -263,6 +299,7 @@ def evaluate_observations(
             "observation": index,
             "ok": not issues,
             "captures": parser_result.captures,
+            "spans": [span.model_dump(mode="json") for span in parser_result.spans],
             "residual": parser_result.residual,
             "failed_layer": parser_result.failed_layer,
             "issues": issues,

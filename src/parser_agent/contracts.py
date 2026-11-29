@@ -2,6 +2,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from parser_agent.revisions import canonical_revision_id
+
 
 class ContractModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -50,6 +52,7 @@ class InitialInterpretation(ContractModel):
 class CandidateReference(ContractModel):
     family_id: str = Field(min_length=1)
     revision: int = Field(ge=1)
+    revision_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     score: float | None = None
 
 
@@ -109,7 +112,7 @@ class FieldConstraint(ContractModel):
 
 class PipelineStage(ContractModel):
     name: str = Field(min_length=1)
-    codec: Literal["grok", "cef", "csv", "kv"]
+    codec: Literal["grok", "cef", "csv", "kv", "json", "xml", "leef", "cee", "syslog", "base64", "percent"]
     source: str = Field(min_length=1)
     params: dict[str, Any] = Field(default_factory=dict)
 
@@ -130,9 +133,40 @@ class ParserDefinition(ContractModel):
         return self
 
 
+class ProvenanceSegment(ContractModel):
+    input_start: int = Field(ge=0)
+    input_end: int = Field(ge=0)
+    output_start: int = Field(ge=0)
+    output_end: int = Field(ge=0)
+
+    @model_validator(mode="after")
+    def check_order(self):
+        if self.input_end < self.input_start or self.output_end < self.output_start:
+            raise ValueError("provenance segment end must not precede start")
+        return self
+
+
+class CaptureSpan(ContractModel):
+    field: str = Field(min_length=1, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
+    layer: str = Field(min_length=1)
+    start: int = Field(ge=0)
+    end: int = Field(ge=0)
+    byte_start: int = Field(ge=0)
+    byte_end: int = Field(ge=0)
+    verbatim: bool = True
+    segments: list[ProvenanceSegment] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def check_order(self):
+        if self.end < self.start or self.byte_end < self.byte_start:
+            raise ValueError("capture span end must not precede start")
+        return self
+
+
 class ParserResult(ContractModel):
     ok: bool
     captures: dict[str, str] = Field(default_factory=dict)
+    spans: list[CaptureSpan] = Field(default_factory=list)
     residual: str = ""
     error: str | None = None
     trace: list[dict[str, Any]] = Field(default_factory=list)
@@ -200,6 +234,7 @@ class Observation(ContractModel):
 
 
 class ParserBaseline(ContractModel):
+    revision_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     kind: Literal["grok", "pipeline"] = "grok"
     layers: list[GrokLayer] = Field(default_factory=list)
     patterns: dict[str, str] = Field(default_factory=dict)
@@ -267,6 +302,7 @@ class ReviewRequest(ContractModel):
 class RevisionPlan(ContractModel):
     family_id: str = Field(min_length=1)
     revision: int = Field(ge=1)
+    revision_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     parser: ParserDefinition
     specification: SemanticSpecification
     record_schema: list[RecordField]
@@ -275,10 +311,26 @@ class RevisionPlan(ContractModel):
     parser_description: ParserDescription
     verification: VerificationReport
 
+    @model_validator(mode="after")
+    def assign_revision_id(self):
+        content = {
+            "parser": self.parser.model_dump(mode="json"),
+            "specification": self.specification.model_dump(mode="json"),
+            "record_schema": [field.model_dump(mode="json") for field in self.record_schema],
+            "family_description": self.family_description.model_dump(mode="json"),
+            "parser_description": self.parser_description.model_dump(mode="json"),
+        }
+        computed = canonical_revision_id(content)
+        if self.revision_id is not None and self.revision_id != computed:
+            raise ValueError("revision_id_content_mismatch")
+        self.revision_id = computed
+        return self
+
 
 class StoredRevision(ContractModel):
     family_id: str = Field(min_length=1)
     revision: int = Field(ge=1)
+    revision_id: str = Field(pattern=r"^[0-9a-f]{64}$")
     status: Literal["saved", "unchanged"]
     content: dict[str, Any]
     indexed: bool
@@ -299,6 +351,7 @@ class ResearchOutcome(ContractModel):
     response: Response | None = None
     family_id: str | None = None
     revision: int | None = None
+    revision_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     research_id: int | None = None
     reason: str | None = None
     error: str | None = None

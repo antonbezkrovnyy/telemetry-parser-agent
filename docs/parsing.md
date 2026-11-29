@@ -50,6 +50,8 @@
 
 `execute_pattern` дополнительно позволяет передать просто имя из patterns: оно преобразуется в `%{NAME}`.
 
+`run_grok` дополнительно возвращает spans через `match.span(field)`: локальные character/UTF-8 offsets в текущем layer input. При вложенных слоях offsets складываются с source capture span, поэтому ParserResult.spans всегда абсолютен в исходном RAW. Parent containment допустим; duplicate/partial overlap одного слоя и missing/out-of-bounds spans являются verification issues.
+
 ## Исполнение слоёв
 
 Для первого слоя:
@@ -142,14 +144,31 @@ value = исходный RAW
 8. После успеха captures обновляются, а context заменяется fields текущей стадии.
 9. Любой residual стадии приводит к ошибке `nonempty_stage_residual`.
 10. Trace сохраняет stage, codec, source, status, fields_extracted, error.
+11. Spans каждой стадии преобразуются через source span предыдущей; отсутствие provenance источника даёт `missing_source_span`.
 
-В отличие от Grok `captures.update`, pipeline отклоняет одинаковые имена полей на разных стадиях.
+Pipeline отклоняет одинаковые имена полей только при конфликтующих значениях. Одинаковые значения допустимы и не считаются `stage_field_collision`; source field может быть перезаписан следующей стадией после чтения.
 
 ## `try_parse`
 
 ### Grok
 
 Params обязаны содержать ровно `pattern` и `patterns`. Вызывается одиночный `execute_pattern`; captures превращаются в fields.
+
+### JSON
+
+`json_codec.JsonSpanParser` выполняет recursive descent самого JSON и использует `json.loads` только для scalar tokens. Поддерживаются objects, arrays, strings, numbers, true/false/null. Duplicate keys, malformed/truncated input, trailing content и non-scalar field selection возвращают `invalid_json`/соответствующий issue.
+
+Без `fields` все scalar leaves flatten-ятся в capture-safe `event_action`, `items_0_id` и т.п. Путь `$.event.action` в optional `fields` mapping может быть переименован в capture-safe `action`. Missing/non-scalar paths и collisions отклоняются. Пустая структура без scalar fields не является успешным parser.
+
+JSON string spans указывают на исходную escaped лексему без внешних quotes. `ProvenanceSegment` хранит mapping decoded chars на raw escapes, включая `\uXXXX` и surrogate pairs. Pipeline компонует maps для JSON→JSON, двойного escaping и трёх уровней, не допуская смещения offsets. Shadowing source field разрешено после чтения; остальные collisions остаются `stage_field_collision`.
+
+### XML
+
+`xml_codec.XmlSpanParser` использует stdlib `xml.parsers.expat` для валидации и byte positions. DTD/ENTITY запрещены, external entities не разрешаются. Поддерживаются attributes, leaf text, self-closing elements, comments, processing instructions, CDATA, named/numeric entities и surrogate Unicode.
+
+Пути вида `event.action[0]` и `event.@id` flatten-ятся в capture-safe `event_action_0`, `event__id`. Optional `fields` mapping выбирает точные paths; missing paths, duplicate attributes и collisions отклоняются. Пустые elements возвращают пустую строку с нулевым span. Parent elements со вложенными elements не превращаются в opaque text captures.
+
+CDATA содержимое декодируется как текст и может быть входом следующего XML/JSON stage. Комментарии и processing instructions не попадают в capture value. XML entities и numeric character refs сохраняют ProvenanceSegment mapping в исходную escaped лексему. Depth ограничена 16, output fields — 1024, RAW — 1 MiB.
 
 ### CEF
 
@@ -168,6 +187,35 @@ CEF:<version>|<device_vendor>|<device_product>|<device_version>|<signature_id>|<
 - Повторный extension key запрещён.
 - Collision header/extension запрещён.
 - Возвращаются `cef_version` и шесть стандартных полей плюс extension.
+- Spans header/extension указывают на исходные escaped лексемы; capture values остаются unescaped.
+
+### Base64 и percent transforms
+
+`base64` поддерживает `variant=standard|urlsafe`, строгий alphabet/padding и UTF-8. `percent` декодирует `%HH`, принимает `plus_as_space=true|false` (default false) и отклоняет malformed `%` и invalid UTF-8. Пустой payload допустим.
+
+Каждый decoded codepoint получает ProvenanceSegment mapping на Base64 group или `%HH`/literal sequence. Pipeline компонует maps для Base64→JSON, percent→percent→KV и других вложенных форматов. Duplicate/partial overlap spans разрешены только для `verbatim=false`: encoded groups могут покрывать несколько соседних полей. Verbatim overlaps остаются ошибкой.
+
+Матрица `tests/test_transforms.py` покрывает все 100 пар `grok/json/xml/csv/kv/cef/leef/cee/syslog/base64/percent` × те же codecs. Каждая пара проверяет значение и `span_issues`, включая source shadowing, escaped headers и nested KV после transforms.
+
+### Syslog
+
+`syslog.parse_syslog` автоопределяет RFC3164/RFC5424 и принимает `variant=auto|rfc3164|rfc5424`.
+
+RFC3164: `<PRI>MMM D[ YYYY] HH:MM:SS HOST [APP[PID]]: MSG`. Поддерживаются явный год, отсутствие app/PID и пробел перед двоеточием. Timestamp сохраняется без inferred year/timezone.
+
+RFC5424: `<PRI>1 TIMESTAMP HOST APP PROCID MSGID SD [BOM]MSG`. Поддерживаются NILVALUE `-`, UTF-8 BOM и structured data `[SD_ID key="value"]`. SD names flatten-ятся в `sd_<id>_<param>` с capture-safe именем. Escapes `\]`, `\"`, `\\` декодируются с ProvenanceSegment maps, поэтому SD value может быть входом следующего JSON/XML/KV stage. Отсутствующий MSG не создаёт пустое поле.
+
+`span_issues` сравнивает verbatim spans только с final capture layer, поэтому parent envelopes не конфликтуют с shadowed payload. Nested syslog→JSON→XML и syslog→XML→KV сохраняют абсолютные offsets.
+
+### LEEF
+
+`leef.parse_leef` поддерживает LEEF 1.0 и 2.0: header `LEEF:<version>|Vendor|Product|Version|EventID|[delimiter]|extension`. v1 использует tab, v2 — один символ, пустое значение (tab) или hex `xHH`. Header/extension spans указывают на исходные escaped лексемы. Повторные extension keys, collisions, unknown versions и invalid delimiters отклоняются.
+
+### CEE
+
+`cee.parse_cee` обрабатывает CEE как JSON с общим span/escape parser. Поддерживаются объект `Event`, flat records с CEE keys (`pri`, `id`, `appname`, `pid`, `host`, `time`, `action`, `domain`, `object`, `status`) и необязательный `@cee:` prefix. Отсутствие CEE identity, non-object root и non-object Event отклоняются. Prefix включается в абсолютные offsets. `fields` mapping использует JSON paths вроде `Event.Action`.
+
+Спецификации: [MITRE CEE JSON](https://cee.mitre.org/language/0.6/CEE_Common_Log_Syntax-JSON-v0.6.html), [IBM LEEF](https://ibmsecuritydocs.github.io/qradar_appfw_v2/docs/tutorials/generating_LEEF_events.html).
 
 ### CSV
 
@@ -183,6 +231,8 @@ CEF:<version>|<device_vendor>|<device_product>|<device_version>|<signature_id>|<
 - `duplicate_policy=error|first|last`.
 
 Неизвестные params и неверные типы отклоняются. Label separator создаёт именованное поле; иначе имя получается из positional names/field names/prefix. Дубликаты обрабатываются выбранной политикой.
+
+Quoted labeled values декодируются через тот же `csv.reader`; spans вычисляются span-aware scanner поверх него и сохраняют исходные позиции после labels/quotes/strip. Duplicate policy `first|last` обновляет provenance вместе со значением.
 
 ### KV
 
@@ -207,6 +257,8 @@ CEF:<version>|<device_vendor>|<device_product>|<device_version>|<signature_id>|<
 3. KV с pair_separator=`,`, key_value_separator=`:`, quotechar=`"`, allow_positionals=true, strip_values=true.
 
 CSV/KV становятся кандидатами только при успехе и более чем одном поле. Возвращаются candidates и evidence либо ошибки. Проба не доказывает семантическую правильность разбора.
+
+Verification дополнительно использует `structured_value_probe` для terminal values >25% RAW: JSON распознаётся через `json.loads` с dict/list, CEF/CSV/KV через `probe_format`, IPv4:port через отдельный fullmatch. Это extraction-quality сигнал, а не автоматический выбор нового pipeline.
 
 # Оценка observations
 

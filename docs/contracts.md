@@ -31,7 +31,7 @@
 | `envelope` | `str | None` | Наблюдаемый конверт. |
 | `payload` | `str | None` | Наблюдаемое тело. |
 | `identifiers` | `list[str]` | Наблюдаемые идентификаторы для предварительного решения. |
-| `stable_identifiers` | `list[str]` | Только стабильные ключи события; используются для нового family id. |
+| `stable_identifiers` | `list[str]` | Только стабильные ключи события; используются для нового family id и positive/negative anchor coherence в verification. |
 | `observed_values` | `list[ObservedValue]` | Независимо наблюдаемые значения для coverage. |
 | `participants` | `list[str]` | Участники события. |
 | `action` | `str | None` | Действие. |
@@ -51,6 +51,7 @@ ValueOccurrence содержит неотрицательные `start/end`, п�
 
 - `family_id: str` — непустой идентификатор;
 - `revision: int >= 1` — точная ревизия;
+- `revision_id: str | None` — 64 lowercase hex content hash, обогащается при чтении исполненной ревизии;
 - `score: float | None` — поисковый score, не доказательство совпадения.
 
 ### `CandidateSet`
@@ -58,12 +59,28 @@ ValueOccurrence содержит неотрицательные `start/end`, п�
 - `query: str` — фактический запрос;
 - `candidates: list[CandidateReference]` — кандидаты для исполнения.
 
+### `CaptureSpan`
+
+| Поле | Тип | Смысл |
+|---|---|---|
+| `field` | capture-safe имя | Capture, которому принадлежит provenance. |
+| `layer` | непустая строка | Grok layer/pipeline stage исполнения. |
+| `start`, `end` | int >=0 | Абсолютные character offsets в исходном RAW; end исключён. |
+| `byte_start`, `byte_end` | int >=0 | Абсолютные UTF-8 byte offsets для zero-copy/compiled consumers. |
+| `verbatim` | bool, default true | Capture value равно RAW lexeme; false при unescape/quote transforms. |
+| `segments` | `list[ProvenanceSegment]` | Mapping decoded offsets в исходную лексему с учётом всех parent transforms. |
+
+`ProvenanceSegment` содержит `input_start/input_end` в decoded stage input и `output_start/output_end` в исходной лексеме. Pipeline компонует такие сегменты по цепочке вложенности вместо простого прибавления parent offset.
+
+End/byte_end не могут предшествовать start/byte_start. Provenance указывает на исходную лексему, поэтому decoded capture может отличаться от raw substring.
+
 ### `ParserResult`
 
 | Поле | Тип | Смысл |
 |---|---|---|
 | `ok` | bool | Полный успех исполнения. |
 | `captures` | `dict[str,str]` | Извлечённые строковые значения. |
+| `spans` | `list[CaptureSpan]` | Provenance каждого capture в исходном RAW. |
 | `residual` | строка, по умолчанию пустая | Неразобранный остаток. |
 | `error` | `str | None` | Ошибка исполнения. |
 | `trace` | `list[dict]` | Детали слоёв/стадий. |
@@ -88,6 +105,8 @@ ValueOccurrence содержит неотрицательные `start/end`, п�
 CoverageReport содержит `ok`, фактические materialized `covered_fields`, `issues` и предложенные `bindings`. CoverageIssue содержит стабильный `code`, `message`, optional `field` и `evidence_value`. Прямые коды: `observed_field_not_declared`, `required_output_contract_mismatch`, `uncovered_observed_field`. Binding-коды: `binding_unknown_observed_value`, `binding_not_applicable`, `binding_arity_mismatch`, `binding_field_not_declared`, `binding_field_reused`, `binding_redundant_exact_match`, `binding_ambiguous_values`, `binding_value_mismatch`, `duplicate_coverage_binding`.
 
 Runner требует exact equality, наличие компонента для contains и всех различных непустых компонентов для decomposes. Required observed value нельзя связать с optional record field; одно record field не может доказывать несколько observed values. Bindings повторно применяются в verification.reuse и сохраняются внутри VerificationReport в evidence ledger.
+
+Дополнительные extraction-quality коды: `opaque_analysis` (нет observed trust anchors), `broad_capture_without_role` (широкий capture без observed semantic role), `structured_terminal_value` (вложенные JSON/CEF/CSV/KV/IP:port в терминальном значении >25% RAW). Они записываются в CoverageReport и в VerificationReport.issues с префиксом `extraction_quality:`.
 
 ## Решение
 
@@ -121,7 +140,7 @@ Pydantic не требует family_id/revision для конкретного ki
 - `category: static | dynamic`;
 - `type: str` — логический тип;
 - `required: bool`;
-- `source: str` — путь или источник значения.
+- `source: str` — путь или источник значения; специальное `raw` использует `$`. Одиночное `raw_message` канонизируется в `raw` после specification.
 
 Типизированной проверки «source обязан существовать в structure» в Pydantic нет: это требование промпта спецификации.
 
@@ -167,7 +186,7 @@ Pydantic не требует family_id/revision для конкретного ki
 ### `PipelineStage`
 
 - `name: str`;
-- `codec: grok | cef | csv | kv`;
+- `codec: grok | cef | csv | kv | json | xml | leef | cee | syslog | base64 | percent`;
 - `source: str`;
 - `params: dict[str,Any]`.
 
@@ -202,7 +221,7 @@ Pydantic не требует family_id/revision для конкретного ki
 
 ### `ParserBaseline`
 
-Содержит `kind`, Grok `layers`, `patterns` в форме имя→definition, pipeline `stages`, прежние `record_schema`, `observations` и `constraints`. Если прежняя схема пуста, проверка использует схему кандидата.
+Содержит optional `revision_id`, `kind`, Grok `layers`, `patterns` в форме имя→definition, pipeline `stages`, прежние `record_schema`, `observations` и `constraints`. Если прежняя схема пуста, проверка использует схему кандидата.
 
 ## Кандидат и проверка
 
@@ -226,9 +245,9 @@ Pydantic не требует family_id/revision для конкретного ki
 - `ok: bool` — кандидат и baseline успешны;
 - `candidate: list[dict]` — результат по каждому observation;
 - `baseline: list[dict]` — результаты прежнего parser;
-- `issues: list[str]` — общие причины вроде `candidate_validation_failed`.
+- `issues: list[str]` — общие причины вроде `candidate_validation_failed`, включая `payload_anchor_missing` и `payload_anchor_incoherent`.
 
-Детальные ошибки captures находятся внутри элементов `candidate`/`baseline`, а не только в верхнеуровневом `issues`.
+Детальные ошибки captures находятся внутри элементов `candidate`/`baseline`, а не только в верхнеуровневом `issues`. Anchor issues находятся на верхнем уровне: negative probe является отдельной проверкой согласованности, а не observation пользователя.
 
 ## Независимый review
 
@@ -249,6 +268,7 @@ Pydantic не требует family_id/revision для конкретного ki
 ### `RevisionPlan`
 
 - `family_id: str`, `revision: int >= 1`;
+- `revision_id: str | None` — вычисляется validator как SHA-256 canonical parser/specification/schema/descriptions; supplied mismatch отклоняется;
 - `parser: ParserDefinition`;
 - `specification: SemanticSpecification`;
 - `record_schema: list[RecordField]`;
@@ -259,6 +279,7 @@ Pydantic не требует family_id/revision для конкретного ki
 ### `StoredRevision`
 
 - `family_id`, `revision`;
+- `revision_id` — обязательные 64 lowercase hex;
 - `status: saved | unchanged`;
 - `content: dict` — сериализованное содержимое ревизии;
 - `indexed: bool` — результат `family_indexed and parser_indexed`; для unchanged ревизии ensure повторяется, поэтому значение отражает фактическое состояние индексации.
@@ -276,6 +297,7 @@ Pydantic не требует family_id/revision для конкретного ki
 | `status` | `reused`, `created`, `unknown`, `failed`; последний текущий workflow не возвращает. |
 | `response` | Полный Response для created/reused, иначе null. |
 | `family_id`, `revision` | Выбранная ревизия для created/reused. |
+| `revision_id` | Content hash выбранной ревизии для created/reused, иначе null. |
 | `research_id` | ID строки `research_results` для created/reused. |
 | `reason` | Причина unknown. |
 | `error` | Зарезервировано; текущий workflow передаёт ошибки через исключения. |

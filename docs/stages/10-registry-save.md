@@ -14,21 +14,26 @@ RegistryActivity(registry).save(plan: RevisionPlan) -> StoredRevision
 
 ## Сериализация
 
-`Registry._plan_content` создаёт dict с ключами `parser`, `specification`, `record_schema`, `evidence`, `family_description`, `parser_description`, `verification`. Значения сериализуются с `ensure_ascii=False`. Первичный ключ таблицы — `(family_id, revision)`.
+`Registry._plan_content` создаёт dict с ключами `revision_id`, `parser`, `specification`, `record_schema`, `evidence`, `family_description`, `parser_description`, `verification`. Значения сериализуются с `ensure_ascii=False`. Первичный ключ таблицы — `(family_id, revision)`, а `revision_id` имеет отдельный unique index.
 
 ## Существующая ревизия
 
-Семь JSON-колонок сравниваются с новыми в фиксированном порядке:
+Сначала выполняется поиск по content hash. Если он совпал:
 
-- другое содержимое → `ValueError("revision_exists_with_different_content")`;
-- то же содержимое → `status="unchanged"`, повторный INSERT не выполняется.
+- другая Family → `revision_id_family_mismatch`;
+- та же Family → `status="unchanged"`, повторный INSERT не выполняется;
+- StoredRevision получает существующий номер revision и verification, а evidence объединяется без дублей для последующего acceptance.create.
+
+Если hash отсутствует, проверяется `(family_id, revision)`: другой content в том же slot → `revision_exists_with_different_content`. При конкурентном INSERT IntegrityError повторно читается hash/slot и превращается в unchanged только при совпадении Family/content. Старые записи с `revision_id=NULL` вычисляют hash при чтении и не подвергаются backfill-мутации.
 
 В отличие от первоначальной версии, unchanged-путь продолжает синхронизацию Grok и оба ensure embeddings. Поэтому retry может восстановить отсутствующий индекс. Поле `indexed` содержит фактический результат `family_indexed and parser_indexed`, а не фиксированное false.
 
 ## Новая ревизия
 
-1. INSERT в `parser_families`.
-2. Commit ревизии.
+1. `BEGIN IMMEDIATE`.
+2. Cross-family negative check: до трёх start/middle/end evidence каждой другой Family исполняются новым parser и `validate_result`; полное совпадение отклоняется как `cross_family_match:<family>@<revision>:<raw_hash_prefix>` без INSERT.
+3. INSERT в `parser_families`.
+4. Commit ревизии.
 3. Обход всех `plan.parser.patterns`.
 4. Ensure Family embedding.
 5. Ensure parser embedding.

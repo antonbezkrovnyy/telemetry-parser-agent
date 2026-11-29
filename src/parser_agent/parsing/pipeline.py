@@ -11,6 +11,14 @@ from parser_agent.contracts import (
     PipelineStage,
     RecordField,
 )
+from parser_agent.limits import input_size_error, stage_count_error
+from parser_agent.parsing.cee import parse_cee
+from parser_agent.parsing.json_codec import parse_json
+from parser_agent.parsing.leef import parse_leef
+from parser_agent.parsing.syslog import parse_syslog
+from parser_agent.parsing.transforms import decode_base64, decode_percent
+from parser_agent.parsing.xml_codec import parse_xml
+from parser_agent.provenance import absolute_spans, compose_input_map, relative_span
 
 
 EXTENSION_KEY_RE = re.compile(r"([A-Za-z][A-Za-z0-9_]*)=")
@@ -25,12 +33,13 @@ CEF_HEADER_FIELDS = (
 
 
 def failure(raw: str, error: str) -> dict:
-    return {"ok": False, "fields": {}, "residual": raw, "error": error}
+    return {"ok": False, "fields": {}, "spans": [], "residual": raw, "error": error}
 
 
-def split_cef_header(raw: str) -> list[str]:
+def split_cef_header_spans(raw: str) -> list[tuple[str, int, int]]:
     parts = []
     current = []
+    start = 0
     index = 0
     while index < len(raw):
         char = raw[index]
@@ -39,13 +48,18 @@ def split_cef_header(raw: str) -> list[str]:
             index += 2
             continue
         if char == "|":
-            parts.append("".join(current))
+            parts.append(("".join(current), start, index))
             current = []
+            start = index + 1
         else:
             current.append(char)
         index += 1
-    parts.append("".join(current))
+    parts.append(("".join(current), start, len(raw)))
     return parts
+
+
+def split_cef_header(raw: str) -> list[str]:
+    return [part for part, _, _ in split_cef_header_spans(raw)]
 
 
 def cef_unescape(value: str) -> str:
@@ -66,8 +80,9 @@ def cef_unescape(value: str) -> str:
     return "".join(result)
 
 
-def parse_cef_extension(extension: str) -> dict[str, str]:
+def parse_cef_extension_details(extension: str) -> tuple[dict[str, str], list[tuple[str, int, int]]]:
     fields = {}
+    spans = []
     position = 0
     while position < len(extension):
         while position < len(extension) and extension[position].isspace():
@@ -118,30 +133,41 @@ def parse_cef_extension(extension: str) -> dict[str, str]:
             value = extension[value_start:value_end]
             position = next_key
         fields[key] = cef_unescape(value)
-    return fields
+        spans.append((key, value_start, value_end))
+    return fields, spans
+
+
+def parse_cef_extension(extension: str) -> dict[str, str]:
+    return parse_cef_extension_details(extension)[0]
 
 
 def parse_cef(raw: str) -> dict:
     if not raw.startswith("CEF:"):
         return failure(raw, "invalid_cef_prefix: ожидается CEF:<version>")
-    parts = split_cef_header(raw)
+    parts = split_cef_header_spans(raw)
     if len(parts) != 8:
         return failure(raw, f"invalid_cef_header:expected=7_unescaped_separators:actual={len(parts) - 1}")
-    version = parts[0][4:]
+    version = parts[0][0][4:]
     if not version:
         return failure(raw, "invalid_cef_version: пустая версия")
     fields = {"cef_version": cef_unescape(version)}
-    for name, value in zip(CEF_HEADER_FIELDS, parts[1:7], strict=True):
+    spans = [relative_span("cef_version", raw, 4, parts[0][2], "cef", False)]
+    for name, (value, start, end) in zip(CEF_HEADER_FIELDS, parts[1:7], strict=True):
         fields[name] = cef_unescape(value)
+        spans.append(relative_span(name, raw, start, end, "cef", False))
     try:
-        extension = parse_cef_extension(parts[7])
+        extension, extension_spans = parse_cef_extension_details(parts[7][0])
     except ValueError as error:
         return failure(raw, f"invalid_cef_extension:{error}")
     overlap = fields.keys() & extension.keys()
     if overlap:
         return failure(raw, f"cef_field_collision:{sorted(overlap)}")
     fields.update(extension)
-    return {"ok": True, "fields": fields, "residual": "", "error": None}
+    spans.extend(
+        relative_span(name, raw, parts[7][1] + start, parts[7][1] + end, "cef", False)
+        for name, start, end in extension_spans
+    )
+    return {"ok": True, "fields": fields, "spans": spans, "residual": "", "error": None}
 
 
 def delimited_params(params: dict[str, Any], allowed: set[str]) -> str | None:
@@ -219,6 +245,81 @@ def read_delimited_row(raw: str, delimiter: str, params: dict[str, Any]) -> list
     return rows[0]
 
 
+def read_delimited_cells(raw: str, delimiter: str, params: dict[str, Any]) -> tuple[list[str], list[tuple[int, int]]]:
+    row = read_delimited_row(raw, delimiter, params)
+    quotechar = params.get("quotechar", '"')
+    escapechar = params.get("escapechar")
+    doublequote = params.get("doublequote", True)
+    skipinitialspace = params.get("skipinitialspace", False)
+    spans = []
+    cell_start = 0
+    in_quotes = False
+    index = 0
+    while index <= len(raw):
+        if index == len(raw) or (raw[index] == delimiter and not in_quotes):
+            start = cell_start
+            end = index
+            if skipinitialspace:
+                while start < end and raw[start] == " ":
+                    start += 1
+            if quotechar and start < end and raw[start] == quotechar:
+                start += 1
+                if end > start and raw[end - 1] == quotechar:
+                    end -= 1
+            spans.append((start, end))
+            cell_start = index + 1
+            index += 1
+            continue
+        char = raw[index]
+        if escapechar and char == escapechar and index + 1 < len(raw):
+            index += 2
+            continue
+        if quotechar and char == quotechar:
+            if in_quotes and doublequote and index + 1 < len(raw) and raw[index + 1] == quotechar:
+                index += 2
+                continue
+            in_quotes = not in_quotes
+        index += 1
+    if len(spans) != len(row):
+        raise ValueError(f"span_cell_count_mismatch:expected={len(row)}:actual={len(spans)}")
+    return row, spans
+
+
+def value_span(raw: str, start: int, end: int, strip: bool, quotechar: str | None = None) -> tuple[int, int]:
+    if quotechar and start < end and raw[start] == quotechar:
+        start += 1
+        if end > start and raw[end - 1] == quotechar:
+            end -= 1
+    if strip:
+        while start < end and raw[start].isspace():
+            start += 1
+        while end > start and raw[end - 1].isspace():
+            end -= 1
+    return start, end
+
+
+def labeled_value_start(raw: str, start: int, end: int, separator: str, escapechar: str | None) -> int:
+    index = start
+    while index < end:
+        if escapechar and raw[index] == escapechar and index + 1 < end:
+            index += 2
+            continue
+        if raw.startswith(separator, index):
+            return index + len(separator)
+        index += 1
+    raise ValueError("span_label_not_found")
+
+
+def decode_labeled_value(value: str, separator: str, params: dict[str, Any]) -> str:
+    quotechar = params.get("quotechar", '"')
+    if not quotechar or not value.startswith(quotechar):
+        return value
+    decoded = read_delimited_row(value, separator, params)
+    if len(decoded) != 1:
+        raise ValueError("quoted_labeled_value_must_contain_one_field")
+    return decoded[0]
+
+
 def positional_key(params: dict[str, Any], index: int) -> str:
     if str(index) in params.get("positional_names", {}):
         return params["positional_names"][str(index)]
@@ -259,7 +360,7 @@ def parse_csv(raw: str, params: dict[str, Any]) -> dict:
     allow_empty_fields = params.get("allow_empty_fields", True)
     duplicate_policy = params.get("duplicate_policy", "error")
     try:
-        row = read_delimited_row(raw, delimiter, params)
+        row, cell_spans = read_delimited_cells(raw, delimiter, params)
     except (csv.Error, ValueError) as error:
         return failure(raw, f"invalid_csv:{error}")
     if "expected_columns" in params and len(row) != params["expected_columns"]:
@@ -267,12 +368,21 @@ def parse_csv(raw: str, params: dict[str, Any]) -> dict:
     if "field_names" in params and len(row) != len(params["field_names"]):
         return failure(raw, f"field_names_mismatch:expected={len(params['field_names'])}:actual={len(row)}")
     fields = {}
+    field_spans = {}
     labeled = 0
     for index, cell in enumerate(row, 1):
         key = positional_key(params, index)
         value = cell
+        value_start, value_end = cell_spans[index - 1]
         if label_separator and label_separator in cell:
             key, value = cell.split(label_separator, 1)
+            value_start = labeled_value_start(
+                raw, value_start, value_end, label_separator, params.get("escapechar")
+            )
+            try:
+                value = decode_labeled_value(value, delimiter, params)
+            except (csv.Error, ValueError) as error:
+                return failure(raw, f"invalid_quoted_value:{key}:{error}")
             labeled += 1
         elif label_separator and not allow_positionals:
             return failure(raw, f"missing_csv_label:column={index}:value={cell!r}")
@@ -285,9 +395,15 @@ def parse_csv(raw: str, params: dict[str, Any]) -> dict:
         duplicate_error = assign_field(fields, key, value, duplicate_policy)
         if duplicate_error:
             return failure(raw, duplicate_error)
+        value_start, value_end = value_span(
+            raw, value_start, value_end, strip_values, params.get("quotechar", '"')
+        )
+        if key not in field_spans or duplicate_policy == "last":
+            field_spans[key] = relative_span(key, raw, value_start, value_end, "csv", False)
     return {
         "ok": True,
         "fields": fields,
+        "spans": list(field_spans.values()),
         "residual": "",
         "error": None,
         "evidence": {"columns": len(row), "labeled_fields": labeled, "positional_fields": len(row) - labeled},
@@ -315,14 +431,16 @@ def parse_kv(raw: str, params: dict[str, Any]) -> dict:
     allow_empty_values = params.get("allow_empty_values", True)
     duplicate_policy = params.get("duplicate_policy", "error")
     try:
-        row = read_delimited_row(raw, pair_separator, params)
+        row, cell_spans = read_delimited_cells(raw, pair_separator, params)
     except (csv.Error, ValueError) as error:
         return failure(raw, f"invalid_kv:{error}")
     if "expected_pairs" in params and len(row) != params["expected_pairs"]:
         return failure(raw, f"unexpected_pairs:expected={params['expected_pairs']}:actual={len(row)}")
     fields = {}
+    field_spans = {}
     positional = 0
     for index, cell in enumerate(row, 1):
+        value_start, value_end = cell_spans[index - 1]
         if key_value_separator not in cell:
             if not allow_positionals:
                 return failure(raw, f"missing_kv_separator:column={index}:value={cell!r}")
@@ -331,6 +449,13 @@ def parse_kv(raw: str, params: dict[str, Any]) -> dict:
             positional += 1
         else:
             key, value = cell.split(key_value_separator, 1)
+            value_start = labeled_value_start(
+                raw, value_start, value_end, key_value_separator, params.get("escapechar")
+            )
+            try:
+                value = decode_labeled_value(value, pair_separator, params)
+            except (csv.Error, ValueError) as error:
+                return failure(raw, f"invalid_quoted_value:{key}:{error}")
         key = key.strip() if strip_keys else key
         value = value.strip() if strip_values else value
         if not key and not allow_empty_keys:
@@ -340,9 +465,15 @@ def parse_kv(raw: str, params: dict[str, Any]) -> dict:
         duplicate_error = assign_field(fields, key, value, duplicate_policy)
         if duplicate_error:
             return failure(raw, duplicate_error)
+        value_start, value_end = value_span(
+            raw, value_start, value_end, strip_values, params.get("quotechar", '"')
+        )
+        if key not in field_spans or duplicate_policy == "last":
+            field_spans[key] = relative_span(key, raw, value_start, value_end, "kv", False)
     return {
         "ok": True,
         "fields": fields,
+        "spans": list(field_spans.values()),
         "residual": "",
         "error": None,
         "evidence": {"pairs": len(row), "positional_fields": positional},
@@ -350,6 +481,9 @@ def parse_kv(raw: str, params: dict[str, Any]) -> dict:
 
 
 def try_parse(codec: str, raw: str, params: dict[str, Any] | None = None) -> dict:
+    size_error = input_size_error(raw)
+    if size_error:
+        return failure(raw, size_error)
     params = params or {}
     if codec == "grok":
         if set(params) != {"pattern", "patterns"}:
@@ -360,9 +494,24 @@ def try_parse(codec: str, raw: str, params: dict[str, Any] | None = None) -> dic
         return {
             "ok": result["ok"],
             "fields": result["captures"],
+            "spans": result["spans"],
             "residual": result["residual"],
             "error": result["error"],
         }
+    if codec == "json":
+        return parse_json(raw, params)
+    if codec == "xml":
+        return parse_xml(raw, params)
+    if codec == "leef":
+        return parse_leef(raw, params)
+    if codec == "cee":
+        return parse_cee(raw, params)
+    if codec == "syslog":
+        return parse_syslog(raw, params)
+    if codec == "base64":
+        return decode_base64(raw, params)
+    if codec == "percent":
+        return decode_percent(raw, params)
     if codec == "cef":
         if params:
             return failure(raw, f"unsupported_params:{sorted(params)}:для cef параметры не требуются")
@@ -371,7 +520,7 @@ def try_parse(codec: str, raw: str, params: dict[str, Any] | None = None) -> dic
         return parse_csv(raw, params)
     if codec == "kv":
         return parse_kv(raw, params)
-    return failure(raw, f"unsupported_codec:{codec}:expected=grok|cef|csv|kv")
+    return failure(raw, f"unsupported_codec:{codec}:expected=grok|cef|csv|kv|json|xml|leef|cee|syslog|base64|percent")
 
 
 def source_value(stages: list[PipelineStage], index: int, raw: str, context: dict) -> tuple[str | None, str | None]:
@@ -393,25 +542,54 @@ def source_value(stages: list[PipelineStage], index: int, raw: str, context: dic
 
 
 def execute_pipeline(stages: list[PipelineStage], raw: str) -> dict:
+    stage_error = stage_count_error(len(stages))
+    if stage_error:
+        return {
+            "ok": False,
+            "captures": {},
+            "spans": [],
+            "trace": [],
+            "failed_layer": None,
+            "residual": raw,
+            "error": stage_error,
+        }
+    size_error = input_size_error(raw)
+    if size_error:
+        return {
+            "ok": False,
+            "captures": {},
+            "spans": [],
+            "trace": [],
+            "failed_layer": None,
+            "residual": raw,
+            "error": size_error,
+        }
     if not stages:
         return {
             "ok": False,
             "captures": {},
+            "spans": [],
             "trace": [],
             "failed_layer": None,
             "residual": raw,
             "error": "invalid_arguments: stages должен содержать хотя бы одну стадию",
         }
     captures = {}
+    spans = []
     context = {}
+    context_spans = []
+    context_map = []
     trace = []
     current = raw
+    char_offset = 0
+    byte_offset = 0
     stage_names = set()
     for index, stage in enumerate(stages):
         if stage.name in stage_names:
             return {
                 "ok": False,
                 "captures": captures,
+                "spans": spans,
                 "trace": trace,
                 "failed_layer": stage.name,
                 "residual": current,
@@ -424,12 +602,43 @@ def execute_pipeline(stages: list[PipelineStage], raw: str) -> dict:
             return {
                 "ok": False,
                 "captures": captures,
+                "spans": spans,
                 "trace": trace,
                 "failed_layer": stage.name,
                 "residual": current or raw,
                 "error": source_error,
             }
+        source_span = None
+        if index > 0:
+            source_field = stage.source.rsplit(".fields.", 1)[1]
+            source_span = next(
+                (span for span in context_spans if span["field"] == source_field),
+                None,
+            )
+            if source_span is None:
+                return {
+                    "ok": False,
+                    "captures": captures,
+                    "spans": spans,
+                    "trace": trace,
+                    "failed_layer": stage.name,
+                    "residual": current or raw,
+                    "error": f"missing_source_span:{source_field}",
+                }
+            char_offset = source_span["start"]
+            byte_offset = source_span["byte_start"]
+        input_map = compose_input_map(source_span, context_map, char_offset, current)
         result = try_parse(stage.codec, current, stage.params)
+        stage_spans = absolute_spans(
+            result.get("spans", []),
+            stage.name,
+            char_offset,
+            byte_offset,
+            source_span,
+            current,
+            raw,
+            input_map,
+        )
         trace.append({
             "stage": stage.name,
             "codec": stage.codec,
@@ -442,17 +651,26 @@ def execute_pipeline(stages: list[PipelineStage], raw: str) -> dict:
             return {
                 "ok": False,
                 "captures": captures,
+                "spans": spans,
                 "trace": trace,
                 "failed_layer": stage.name,
                 "residual": result["residual"],
                 "error": result["error"],
             }
-        collision = captures.keys() & result["fields"].keys()
-        if collision:
-            error = f"stage_field_collision:{stage.name}:{sorted(collision)}"
+        spans.extend(stage_spans)
+        collision = {
+            name
+            for name in captures.keys() & result["fields"].keys()
+            if captures[name] != result["fields"][name]
+        }
+        source_field = stage.source.rsplit(".fields.", 1)[-1] if index > 0 else None
+        blocking_collision = collision - {source_field}
+        if blocking_collision:
+            error = f"stage_field_collision:{stage.name}:{sorted(blocking_collision)}"
             return {
                 "ok": False,
                 "captures": captures,
+                "spans": spans,
                 "trace": trace,
                 "failed_layer": stage.name,
                 "residual": current,
@@ -460,10 +678,13 @@ def execute_pipeline(stages: list[PipelineStage], raw: str) -> dict:
             }
         captures.update(result["fields"])
         context = result["fields"]
+        context_spans = stage_spans
+        context_map = input_map
         if result["residual"]:
             return {
                 "ok": False,
                 "captures": captures,
+                "spans": spans,
                 "trace": trace,
                 "failed_layer": stage.name,
                 "residual": result["residual"],
@@ -472,6 +693,7 @@ def execute_pipeline(stages: list[PipelineStage], raw: str) -> dict:
     return {
         "ok": True,
         "captures": captures,
+        "spans": spans,
         "trace": trace,
         "failed_layer": None,
         "residual": "",
@@ -498,6 +720,7 @@ def evaluate_observations(
             "observation": index,
             "ok": not issues,
             "captures": parser_result.captures,
+            "spans": [span.model_dump(mode="json") for span in parser_result.spans],
             "residual": parser_result.residual,
             "failed_layer": parser_result.failed_layer,
             "issues": issues,
@@ -530,6 +753,9 @@ def evaluate_candidate(
 
 
 def probe_format(raw: str) -> dict:
+    size_error = input_size_error(raw)
+    if size_error:
+        return {"ok": False, "candidates": [], "evidence": {"error": size_error}}
     candidates = []
     errors = {}
     cef = parse_cef(raw)

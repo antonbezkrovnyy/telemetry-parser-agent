@@ -12,7 +12,7 @@
 + независимый review
 ```
 
-Пустой residual сам по себе не является основанием для reuse или сохранения.
+Пустой residual сам по себе не является основанием для reuse или сохранения. Независимая verification также вычисляет extraction-quality issues: opaque analysis без observed required/optional trust anchors, broad-capture без observed роли и вложенную структуру терминального значения >25% RAW. Stable identifiers дополнительно проходят positive/negative execution probe, а Family dispatch сверяется с полным anchor или доказанным constrained alias.
 
 ## Уровни
 
@@ -75,7 +75,7 @@ Runner отклоняет observed value, которого нет в RAW. Пос
 
 `execution.run` для каждого кандидата создаёт:
 
-- ParserResult;
+- ParserResult с CaptureSpan provenance;
 - materialized record;
 - CoverageReport;
 - validation_issues отдельно от coverage issues;
@@ -84,13 +84,15 @@ Runner отклоняет observed value, которого нет в RAW. Пос
 
 Materialized record включает captures, RAW и static `equals`. Dynamic-поле должно происходить из capture. Static-поле без capture допустимо только с equals. Internal captures — это source следующего Grok-слоя или pipeline-стадии; остальные captures обязаны быть в record_schema.
 
+Provenance для decoded sources строится через композицию ProvenanceSegment maps: каждый stage отображает input offsets в предыдущую лексему, затем через parent transforms в исходный RAW. Простое прибавление parent offset к decoded value запрещено; при отсутствии карты возникает `missing_source_map`. Source field может быть перезаписан следующей стадией после чтения, другие collisions отклоняются.
+
 Сначала coverage сравнивает same-named observed values с record. При coverage issues, но успешном parser/output validation вызывается `coverage.bind`: модель предлагает exact/contains/decomposes связи, а runner проверяет фактические значения, schema и required. Одно record field не доказывает несколько observed values; decomposition требует всех различных компонентов. При parser failure или validation issues binding не вызывается.
 
 Без доказанного покрытия кандидат не может быть reuse, даже если catch-all оставил пустой residual. При reuse bindings передаются в verification.reuse, заново проверяются после исполнения и попадают reviewer в VerificationReport. При создании variant/extension workflow также передаёт bindings выбранного baseline в verification.run, чтобы нормализации вроде `<132>` → `132` не терялись. Bindings с target fields вне новой schema отбрасываются; дальше direct coverage либо оставшиеся relations обязаны доказать значение заново.
 
 ## Два решения на разных фазах
 
-`decision.run` выбирает предварительную ветку до конструирования. `extend_layer` на этой фазе — гипотеза. Если один parser успешно исполнен, имеет доказанное coverage и только required_output_contract_mismatch, выбирается new_variant с baseline даже при unrelated uncertainties; прочие coverage failures этого обхода не имеют.
+`decision.run` выбирает предварительную ветку до конструирования. `extend_layer` на этой фазе — гипотеза. Если один parser успешно исполнен, имеет доказанное coverage и только required_output_contract_mismatch, выбирается new_variant с baseline даже при unrelated uncertainties; прочие coverage failures этого обхода не имеют. Если у всех кандидатов captures пусты, выбирается new_family с сохранением uncertainties; partial capture по-прежнему приводит к unknown.
 
 После успешной verification/review `decision.classify` сравнивает кандидата с baseline:
 
@@ -125,6 +127,12 @@ ReviewIssue.area направляет следующую итерацию:
 - общий budget: 8 модельных activity invocations на workflow, включая coverage.bind.
 
 Превышение лимитов не создаёт ревизию. Ошибки Temporal/инфраструктуры не следует путать со штатным `ok=false`.
+
+## Content-addressed revisions
+
+`revision_id` вычисляется как SHA-256 canonical JSON с `ensure_ascii=False`, `sort_keys=True` и компактными separators. Входят parser, specification, record_schema, family_description и parser_description. Evidence, verification, family_id и номер revision не входят. RevisionPlan отклоняет supplied id, не соответствующий содержимому.
+
+Registry сохраняет revision_id и unique index. Перед INSERT нового parser выполняется cross-family negative check: start/middle/end evidence (до 3) каждой другой Family проходят execute_parser и полный validate_result. Совпадение возвращает `cross_family_match` без сохранения. Проверка и INSERT атомарны через BEGIN IMMEDIATE, поэтому конкурентный writer не обходит gate. Совпадение hash возвращает unchanged и существующий номер revision, а для acceptance объединяет evidence. Одинаковый `(family_id, revision)` с другим content отклоняется; hash в другой Family — `revision_id_family_mismatch`. Старые записи с NULL получают вычисленный id при чтении без backfill.
 
 ## Evidence ledger
 

@@ -107,7 +107,7 @@ probe_format(raw: str) -> dict
 
 ```python
 try_parse(
-    codec: Literal["grok", "cef", "csv", "kv"],
+    codec: Literal["grok", "cef", "csv", "kv", "json", "xml", "leef", "cee", "syslog", "base64", "percent"],
     raw: str,
     params: dict[str, Any] = {},
 ) -> dict
@@ -296,7 +296,7 @@ evaluate_candidate(
 execute_pipeline_parser(stages: list[PipelineStage], raw: str) -> dict
 ```
 
-Исполняет упорядоченные стадии Grok/CEF/CSV/KV. Следит за source-связями, повторными именами, collision полей, residual и возвращает trace.
+Исполняет упорядоченные стадии Grok/CEF/LEEF/CEE/CSV/KV/JSON/XML/syslog/Base64/percent. Следит за source-связями, повторными именами, collision полей, residual и возвращает trace. Shadowing source field допустимо после чтения, остальные collisions запрещены. Transform-aware provenance компонует escape maps.
 
 ### `validate_pipeline_result`
 

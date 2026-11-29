@@ -14,21 +14,34 @@ from parser_agent.contracts import (
     CoverageIssue,
     CoverageReport,
     FieldConstraint,
+    FamilyDescription,
     GrokLayer,
     GrokPattern,
     Observation,
     ObservedValue,
     ParserBaseline,
+    ParserCandidate,
     ParserDefinition,
+    ParserDescription,
     ParserResult,
     RawObservation,
     RecordField,
+    SemanticSpecification,
+    StructureLayer,
 )
-from parser_agent.evaluation import assess_coverage, classify_change, evaluate_candidate, locate_value
+from parser_agent.evaluation import (
+    assess_coverage,
+    classify_change,
+    evaluate_candidate,
+    locate_value,
+    structured_value_probe,
+)
 from parser_agent import tools as agent_tools
 from parser_agent.llm import invoke_json
 from parser_agent.activities.decision import DecisionActivity
+from parser_agent.activities.verification import VerificationActivity
 from parser_agent.indexing import SemanticIndex
+from parser_agent.registry import Registry
 from parser_agent.parsing.grok import compile_grok
 from parser_agent.contracts import InitialInterpretation
 
@@ -232,6 +245,26 @@ def test_ambiguous_family_is_unknown_not_poison_record():
     assert "Multiple families" in decision.reason
 
 
+def test_no_reusable_captures_allows_new_family_with_documented_uncertainties():
+    evidence = CandidateEvidence(
+        candidate=CandidateReference(family_id="existing", revision=1),
+        matched=False,
+        parser_result=ParserResult(ok=False, error="no_match", failed_layer="envelope"),
+        coverage=CoverageReport(ok=False),
+        validation_issues=["parser:no_match"],
+    )
+    interpretation = InitialInterpretation(
+        summary="New format with non-blocking uncertainties",
+        uncertainties=["Timestamp has no explicit timezone"],
+        search_query="new format",
+    )
+    decision = DecisionActivity().run(RawObservation(raw="record"), interpretation, [evidence])
+    assert decision.kind == "new_family"
+    evidence.parser_result.captures["partial"] = "value"
+    decision = DecisionActivity().run(RawObservation(raw="record"), interpretation, [evidence])
+    assert decision.kind == "unknown"
+
+
 def test_required_contract_change_routes_to_variant_despite_unrelated_uncertainties():
     reference = CandidateReference(family_id="family", revision=1)
     evidence = CandidateEvidence(
@@ -265,6 +298,113 @@ def test_required_contract_change_routes_to_variant_despite_unrelated_uncertaint
     assert decision.kind == "unknown"
 
 
+def anchor_candidate(anchor, dispatch, prefix=""):
+    parser = ParserDefinition(
+        patterns=[GrokPattern(
+            name="ANCHOR",
+            definition=anchor,
+            description="Stable event key",
+            positive_examples=[anchor],
+            negative_examples=["DIFFERENT"],
+        )],
+        layers=[GrokLayer(name="event", source="raw", pattern=f"{prefix}%{{ANCHOR:msg_id}}")],
+    )
+    return ParserCandidate(
+        parser=parser,
+        observations=[Observation(raw=f"{prefix}{anchor}", expected={"msg_id": anchor})],
+        family_description=FamilyDescription(
+            summary="Anchor event",
+            event_semantics="Anchor event",
+            envelope_and_payload="Raw anchor",
+            dispatch=dispatch,
+            applicability="Anchor records",
+            exclusions="Other anchors",
+        ),
+        parser_description=ParserDescription(
+            summary="Anchor parser",
+            input_contract="Raw anchor",
+            layering="One layer",
+            output_contract="msg_id",
+            revision_reason="Anchor validation",
+            regression_and_limitations="No baseline",
+        ),
+    )
+
+
+def anchor_specification():
+    return SemanticSpecification(
+        essence="Anchor event",
+        structure=[StructureLayer(path="$.msg_id", format="string", role="value", confidence="observed")],
+        record_schema=[RecordField(
+            name="msg_id", category="dynamic", type="string", required=True, source="$.msg_id"
+        )],
+    )
+
+
+def test_payload_anchor_coherence_accepts_matching_anchor_and_rejects_mismatch(tmp_path):
+    registry = Registry(tmp_path / "registry.db")
+    activity = VerificationActivity(registry)
+    observation = RawObservation(raw="EXPECTED")
+    analysis = InitialInterpretation(
+        summary="Expected event",
+        stable_identifiers=["EXPECTED"],
+        observed_values=[ObservedValue(
+            value="EXPECTED",
+            proposed_name="msg_id",
+            meaning="Stable event key",
+            confidence="observed",
+        )],
+        search_query="expected",
+    )
+    valid = activity.run(observation, analysis, anchor_candidate("EXPECTED", "EXPECTED"), anchor_specification())
+    assert valid.ok, valid.model_dump_json()
+    missing = activity.run(observation, analysis, anchor_candidate("OTHER", "OTHER"), anchor_specification())
+    assert not missing.ok
+    assert "payload_anchor_missing:EXPECTED" in missing.issues
+    unpinned = anchor_candidate("EXPECTED", "EXPECTED")
+    unpinned.parser.patterns[0].definition = "[\\s\\S]+"
+    unpinned.parser.patterns[0].negative_examples = [""]
+    unpinned_report = activity.run(observation, analysis, unpinned, anchor_specification())
+    assert not unpinned_report.ok
+    assert "payload_anchor_missing:EXPECTED" in unpinned_report.issues
+    incoherent = activity.run(observation, analysis, anchor_candidate("EXPECTED", "OTHER"), anchor_specification())
+    assert not incoherent.ok
+    assert "payload_anchor_incoherent:EXPECTED" in incoherent.issues
+    registry.close()
+
+
+def test_payload_anchor_accepts_constrained_identifier_alias(tmp_path):
+    registry = Registry(tmp_path / "registry.db")
+    activity = VerificationActivity(registry)
+    analysis = InitialInterpretation(
+        summary="ASA event",
+        stable_identifiers=["%ASA-4-106100"],
+        observed_values=[ObservedValue(
+            value="106100",
+            proposed_name="msg_id",
+            meaning="Stable event key",
+            confidence="observed",
+        )],
+        search_query="ASA 106100",
+    )
+    valid = anchor_candidate("106100", "msg_id 106100", prefix="%ASA-4-")
+    valid.parser.constraints = [FieldConstraint(
+        field="msg_id", equals="106100", description="Stable event key",
+    )]
+    report = activity.run(
+        RawObservation(raw="%ASA-4-106100"), analysis, valid, anchor_specification(),
+    )
+    assert report.ok, report.model_dump_json()
+    invalid = valid.model_copy(deep=True)
+    invalid.family_description.dispatch = "msg_id 106023"
+    report = activity.run(
+        RawObservation(raw="%ASA-4-106100"), analysis, invalid, anchor_specification(),
+    )
+    assert not report.ok
+    assert "payload_anchor_incoherent:%ASA-4-106100" in report.issues
+    registry.close()
+
+
 def coverage_analysis(name, value):
     return InitialInterpretation(
         summary="Observed event",
@@ -289,6 +429,130 @@ def coverage_schema(names, required=True):
         )
         for name in names
     ]
+
+
+def quality_parser():
+    return ParserDefinition(
+        patterns=[
+            GrokPattern(
+                name="EVENT_ID",
+                definition="EVENT",
+                description="Stable event identifier",
+                positive_examples=["EVENT"],
+                negative_examples=["OTHER"],
+            ),
+            GrokPattern(
+                name="BODY",
+                definition="[\\s\\S]+",
+                description="Unbounded body",
+                positive_examples=["anything"],
+                negative_examples=[""],
+            ),
+        ],
+        layers=[GrokLayer(
+            name="event",
+            source="raw",
+            pattern="%{EVENT_ID:msg_id}:%{BODY:body}",
+        )],
+    )
+
+
+def test_opaque_analysis_cannot_complete_a_catchall_parser():
+    analysis = coverage_analysis("body", "anything")
+    analysis.observed_values[0].parser_requirement = "free_text"
+    report = evaluate_candidate(
+        quality_parser(),
+        coverage_schema(["msg_id", "body"]),
+        [Observation(raw="EVENT:anything")],
+        analysis=analysis,
+        analysis_raw="EVENT:anything",
+    )
+    assert not report.ok
+    assert "extraction_quality:opaque_analysis:" in report.issues
+    coverage = report.candidate[0]["coverage"]
+    assert "opaque_analysis" in {issue["code"] for issue in coverage["issues"]}
+
+
+def test_broad_capture_requires_an_observed_role():
+    report = evaluate_candidate(
+        quality_parser(),
+        coverage_schema(["msg_id", "body"]),
+        [Observation(raw="EVENT:free")],
+        analysis=coverage_analysis("msg_id", "EVENT"),
+        analysis_raw="EVENT:free",
+    )
+    assert not report.ok
+    assert "extraction_quality:broad_capture_without_role:body" in report.issues
+
+
+def test_structured_terminal_value_is_rejected_but_small_opaque_text_is_allowed():
+    nested = '{"source":"10.0.0.1","port":443}'
+    analysis = coverage_analysis("msg_id", "EVENT")
+    analysis.observed_values.append(ObservedValue(
+        value=nested,
+        proposed_name="body",
+        meaning="Nested JSON payload",
+        confidence="observed",
+        parser_requirement="free_text",
+    ))
+    report = evaluate_candidate(
+        quality_parser(),
+        coverage_schema(["msg_id", "body"]),
+        [Observation(raw=f"EVENT:{nested}")],
+        analysis=analysis,
+        analysis_raw=f"EVENT:{nested}",
+    )
+    assert not report.ok
+    assert "extraction_quality:structured_terminal_value:body" in report.issues
+    assert "ip:port" in structured_value_probe("10.0.0.1:443")
+    analysis.observed_values[1].value = "free"
+    valid = evaluate_candidate(
+        quality_parser(),
+        coverage_schema(["msg_id", "body"]),
+        [Observation(raw="EVENT:free")],
+        analysis=analysis,
+        analysis_raw="EVENT:free",
+    )
+    assert valid.ok, valid.model_dump_json()
+
+
+def test_verbatim_full_raw_capture_is_not_a_terminal_broad_capture():
+    parser = ParserDefinition(
+        layers=[GrokLayer(
+            name="raw",
+            source="raw",
+            pattern="(?<raw_message>[\\s\\S]+)",
+        )],
+        constraints=[FieldConstraint(
+            field="msg_id",
+            equals="EVENT",
+            description="Stable event id",
+        )],
+    )
+    schema = [
+        RecordField(
+            name="raw_message",
+            category="dynamic",
+            type="string",
+            required=True,
+            source="$",
+        ),
+        RecordField(
+            name="msg_id",
+            category="static",
+            type="string",
+            required=True,
+            source="$.msg_id",
+        ),
+    ]
+    report = evaluate_candidate(
+        parser,
+        schema,
+        [Observation(raw="EVENT:free")],
+        analysis=coverage_analysis("msg_id", "EVENT"),
+        analysis_raw="EVENT:free",
+    )
+    assert report.ok, report.model_dump_json()
 
 
 def test_new_candidate_reuses_applicable_bindings_and_drops_stale_targets():

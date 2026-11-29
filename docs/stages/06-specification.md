@@ -45,6 +45,7 @@ Create a semantic event specification as a tool-using ReAct agent. Do not return
 - ReviewIssue(area=specification) → следующий вызов с previous_specification и review.
 - Verification issues `contract_source_mismatch`, `observed_field_not_declared`, `required_output_contract_mismatch` → workflow создаёт specification repair автоматически.
 - После rejected alias reuse доказанные CoverageBinding с observed_name вне старой schema запускают specification до первого construction; previous_specification при этом сохраняется и передаётся модели.
+- Если в record_schema нет поля `raw`, единственное `raw_message` после ответа модели канонизируется в `raw` с source `$`. Если `raw` уже существует, ничего не переименовывается и duplicate остаётся виден verification.
 - После новой спецификации предыдущий candidate и verification сбрасываются, чтобы конструктор не переиспользовал несовместимый результат.
 
 ## Границы

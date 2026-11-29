@@ -58,6 +58,18 @@ revision = (decision.revision or 0) + 1
 
 Реестр на этом этапе не опрашивается. Если такая ревизия уже существует с другим содержимым, ошибку обнаружит `registry.save`.
 
+## Content-addressed `revision_id`
+
+После сборки плана model validator вычисляет SHA-256 от canonical JSON (`ensure_ascii=False`, `sort_keys=True`, separators `(',', ':')`) со следующими полями:
+
+- parser;
+- specification;
+- record_schema;
+- family_description;
+- parser_description.
+
+`family_id`, номер revision, evidence и verification в hash не входят. Подставленный извне `revision_id`, не совпадающий с вычисленным, отклоняется как `revision_id_content_mismatch`. План всегда получает 64 lowercase hex id до registry.save.
+
 ## Evidence
 
 ```python

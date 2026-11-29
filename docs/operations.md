@@ -65,7 +65,7 @@ UI 2.56.4 необходим для Chrome 158+: прежняя CSP `strict-dyna
 
 Worker получает workflows `[ParserAgentWorkflow, StageWorkflow]`, activities, ThreadPoolExecutor и `ActivityLoggingInterceptor`.
 
-Один Registry использует одно SQLite connection с `check_same_thread=False`. Все публичные операции чтения/записи защищены `RLock`, поскольку sync activities могут выполняться в потоках.
+Один Registry использует одно SQLite connection с `check_same_thread=False`. Все публичные операции чтения/записи защищены `RLock`, поскольку sync activities могут выполняться в потоках. Перед вставкой нового parser cross-family check и INSERT выполняются в `BEGIN IMMEDIATE`, что сериализует конкурентные writers из разных connections и предотвращает одновременное сохранение конфликтующих Families.
 
 ## CLI
 
@@ -149,6 +149,17 @@ Phoenix UI доступен на `127.0.0.1:6006`, OTLP export использу�
 
 Используются ручные CHAIN/LLM/TOOL spans с полными inputs/outputs, включая RAW. Явные credentials маскируются, но содержимое остаётся чувствительным. Token attributes описаны в [phoenix.md](phoenix.md). Для production нужны TLS, auth, content policy и закреплённая версия образа; Compose `latest` предназначен только для локальной разработки.
 
+## Лимиты разбора
+
+- RAW: не более 1_000_000 UTF-8 bytes;
+- Grok layers/pipeline stages: не более 8;
+- JSON/XML nesting depth: не более 16;
+- output fields JSON: не более 1024;
+- Grok expansion: не более 100000 символов до compile;
+- regex fullmatch: timeout 1 секунда.
+
+Это детерминированные ограничения против payload explosion, чрезмерной вложенности и ReDoS. Превышение возвращает явную ошибку, а не fallback/catch-all.
+
 ## Retry и лимиты
 
 | Механизм | Когда срабатывает | Лимит | Получает новые замечания? |
@@ -166,7 +177,7 @@ Phoenix UI доступен на `127.0.0.1:6006`, OTLP export использу�
 
 ### `parser_families`
 
-Ключ `(family_id, revision)`. JSON-колонки:
+Ключ `(family_id, revision)`. `revision_id` содержит content hash и отдельный unique index. Для записей до миграции колонка остаётся NULL, а hash вычисляется при чтении без backfill. JSON-колонки:
 
 - parser_json;
 - specification_json;

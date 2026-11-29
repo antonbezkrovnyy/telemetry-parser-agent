@@ -17,14 +17,27 @@ from temporalio.worker import Worker
 
 from parser_agent.activities.decision import DecisionActivity
 from parser_agent.activities.interpretation import InterpretationActivity
+from parser_agent.activities.specification import SpecificationActivity
+from parser_agent.activities.verification import VerificationActivity
 from parser_agent.cli import run_stage
 from parser_agent.config import Settings
 from parser_agent.contracts import (
+    FamilyDescription,
+    GrokLayer,
+    GrokPattern,
     InitialInterpretation,
+    Observation,
     ObservedValue,
+    ParserCandidate,
+    ParserDefinition,
+    ParserDescription,
     RawObservation,
+    RecordField,
+    ResearchDecision,
+    SemanticSpecification,
     StageError,
     StageRequest,
+    StructureLayer,
 )
 from parser_agent.errors import StageFailure
 from parser_agent.observability import ActivityLoggingInterceptor
@@ -157,6 +170,104 @@ def test_decision_stage_runs_alone_and_writes_result(tmp_path):
     asyncio.run(execute())
 
 
+def test_verification_stage_enforces_payload_anchor_coherence(tmp_path):
+    def candidate(anchor, dispatch):
+        return ParserCandidate(
+            parser=ParserDefinition(
+                patterns=[GrokPattern(
+                    name="ANCHOR",
+                    definition=anchor,
+                    description="Stable event key",
+                    positive_examples=[anchor],
+                    negative_examples=["DIFFERENT"],
+                )],
+                layers=[GrokLayer(name="event", source="raw", pattern="%{ANCHOR:msg_id}")],
+            ),
+            observations=[Observation(raw=anchor, expected={"msg_id": anchor})],
+            family_description=FamilyDescription(
+                summary="Anchor event",
+                event_semantics="Anchor event",
+                envelope_and_payload="Raw anchor",
+                dispatch=dispatch,
+                applicability="Anchor records",
+                exclusions="Other anchors",
+            ),
+            parser_description=ParserDescription(
+                summary="Anchor parser",
+                input_contract="Raw anchor",
+                layering="One layer",
+                output_contract="msg_id",
+                revision_reason="Anchor validation",
+                regression_and_limitations="No baseline",
+            ),
+        )
+
+    async def execute():
+        settings_value = settings(tmp_path)
+        registry = Registry(settings_value.database)
+        verification = VerificationActivity(registry)
+        analysis = InitialInterpretation(
+            summary="Expected event",
+            stable_identifiers=["EXPECTED"],
+            observed_values=[ObservedValue(
+                value="EXPECTED",
+                proposed_name="msg_id",
+                meaning="Stable event key",
+                confidence="observed",
+            )],
+            search_query="expected",
+        )
+        specification = SemanticSpecification(
+            essence="Anchor event",
+            structure=[StructureLayer(
+                path="$.msg_id", format="string", role="value", confidence="observed",
+            )],
+            record_schema=[RecordField(
+                name="msg_id", category="dynamic", type="string", required=True, source="$.msg_id",
+            )],
+        )
+        try:
+            async with await WorkflowEnvironment.start_time_skipping(
+                data_converter=pydantic_data_converter
+            ) as environment:
+                with ThreadPoolExecutor() as executor:
+                    async with Worker(
+                        environment.client,
+                        task_queue=settings_value.task_queue,
+                        workflows=[StageWorkflow],
+                        activities=[verification.run],
+                        activity_executor=executor,
+                    ):
+                        async def verify(name, candidate_value):
+                            request = StageRequest(
+                                stage="verification.run",
+                                arguments={
+                                    "observation": {"raw": "EXPECTED"},
+                                    "analysis": analysis.model_dump(mode="json"),
+                                    "candidate": candidate_value.model_dump(mode="json"),
+                                    "specification": specification.model_dump(mode="json"),
+                                },
+                            )
+                            result = await run_stage(
+                                environment.client, settings_value, request, tmp_path / f"{name}.json",
+                            )
+                            return result.result
+
+                        valid = await verify("valid", candidate("EXPECTED", "EXPECTED"))
+                        assert valid["ok"] is True
+                        unpinned = candidate("EXPECTED", "EXPECTED")
+                        unpinned.parser.patterns[0].definition = "[\\s\\S]+"
+                        unpinned.parser.patterns[0].negative_examples = [""]
+                        missing = await verify("missing", unpinned)
+                        assert "payload_anchor_missing:EXPECTED" in missing["issues"]
+                        incoherent = await verify("incoherent", candidate("EXPECTED", "OTHER"))
+                        assert "payload_anchor_incoherent:EXPECTED" in incoherent["issues"]
+        finally:
+            registry.close()
+
+    asyncio.run(execute())
+
+
 def test_interpretation_stage_validates_and_writes_observed_occurrences(tmp_path):
     async def execute():
         settings_value = settings(tmp_path)
@@ -207,6 +318,28 @@ def test_interpretation_stage_validates_and_writes_observed_occurrences(tmp_path
         assert saved["observed_values"][0]["ambiguous_location"] is False
 
     asyncio.run(execute())
+
+
+def test_specification_canonicalizes_single_raw_message(tmp_path):
+    registry = Registry(tmp_path / "registry.db")
+    specification = SemanticSpecification(
+        essence="Raw event",
+        structure=[StructureLayer(path="$", format="text", role="envelope", confidence="observed")],
+        record_schema=[RecordField(
+            name="raw_message", category="dynamic", type="string", required=True, source="$"
+        )],
+    )
+    try:
+        with patch("parser_agent.activities.specification.invoke_json", return_value=specification):
+            result = SpecificationActivity(object(), registry).run(
+                RawObservation(raw="record"),
+                InitialInterpretation(summary="Raw event", search_query="raw"),
+                ResearchDecision(kind="new_family", reason="No candidate"),
+            )
+        assert result.record_schema[0].name == "raw"
+        assert result.record_schema[0].source == "$"
+    finally:
+        registry.close()
 
 
 def test_invalid_stage_does_not_overwrite_existing_output(tmp_path):

@@ -48,6 +48,7 @@ class AcceptanceActivity:
             response=response,
             family_id=reference.family_id,
             revision=reference.revision,
+            revision_id=record["revision_id"],
             research_id=research_id,
         )
 
@@ -71,6 +72,7 @@ class AcceptanceActivity:
             response=response,
             family_id=stored.family_id,
             revision=stored.revision,
+            revision_id=stored.revision_id,
             research_id=research_id,
         )
 

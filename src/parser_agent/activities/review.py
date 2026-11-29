@@ -25,6 +25,8 @@ class ReviewActivity:
             "RAW; never reject solely because baseline and current observations are not identical. "
             "Parser scope is exact syntax extraction, not normalization: do not require derived fields, arithmetic "
             "relations or semantic consistency gates that are unnecessary for parsing the observed record. "
+            "Treat opaque_analysis, broad_capture_without_role and structured_terminal_value as deterministic "
+            "extraction-quality signals to confirm, never override them to rescue a catch-all candidate. "
             "Use only the supplied request and the focused read/execution tools to reproduce claims. "
             "Do not perform open-ended research, registry exploration or web search. Re-execute the supplied "
             "candidate at most once, then return the review with the evidence already available. "

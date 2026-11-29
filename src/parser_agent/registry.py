@@ -7,7 +7,13 @@ from threading import RLock
 from typing import Any
 
 from parser_agent.contracts import CandidateSet, GrokPattern, RevisionPlan, StoredRevision
+from parser_agent.evaluation import execute_parser
 from parser_agent.indexing import SemanticIndex
+from parser_agent.parsing import grok
+from parser_agent.revisions import canonical_revision_id
+
+
+CROSS_FAMILY_EVIDENCE_LIMIT = 3
 
 
 SCHEMA = """
@@ -22,6 +28,7 @@ CREATE TABLE IF NOT EXISTS grok_patterns (
 CREATE TABLE IF NOT EXISTS parser_families (
     family_id TEXT NOT NULL,
     revision INTEGER NOT NULL,
+    revision_id TEXT,
     parser_json TEXT NOT NULL,
     specification_json TEXT NOT NULL,
     record_schema_json TEXT NOT NULL,
@@ -68,6 +75,15 @@ class Registry:
         self.connection = sqlite3.connect(path, check_same_thread=False)
         self.lock = RLock()
         self.connection.executescript(SCHEMA)
+        columns = {
+            row[1] for row in self.connection.execute("PRAGMA table_info(parser_families)")
+        }
+        if "revision_id" not in columns:
+            self.connection.execute("ALTER TABLE parser_families ADD COLUMN revision_id TEXT")
+        self.connection.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS parser_families_revision_id "
+            "ON parser_families(revision_id)"
+        )
         self.connection.commit()
         self.index = SemanticIndex(self.connection)
 
@@ -120,12 +136,29 @@ class Registry:
                 }
             status = "unchanged" if existing else "saved"
             if not existing:
-                self.connection.execute(
-                    "INSERT INTO grok_patterns(name, definition, description, "
-                    "positive_examples_json, negative_examples_json) VALUES (?, ?, ?, ?, ?)",
-                    (pattern.name, *payload),
-                )
-                self.connection.commit()
+                try:
+                    self.connection.execute(
+                        "INSERT INTO grok_patterns(name, definition, description, "
+                        "positive_examples_json, negative_examples_json) VALUES (?, ?, ?, ?, ?)",
+                        (pattern.name, *payload),
+                    )
+                    self.connection.commit()
+                except sqlite3.IntegrityError:
+                    self.connection.rollback()
+                    concurrent = self.connection.execute(
+                        "SELECT definition, description, positive_examples_json, negative_examples_json "
+                        "FROM grok_patterns WHERE name=?",
+                        (pattern.name,),
+                    ).fetchone()
+                    if concurrent != payload:
+                        return {
+                            "ok": False,
+                            "error": "pattern_exists_with_different_definition",
+                            "message": "Use the existing complete definition or choose a new pattern name",
+                            "name": pattern.name,
+                        }
+                    existing = concurrent
+            status = "unchanged" if existing else "saved"
             indexed = self.index.ensure(
                 f"grok:{pattern.name}",
                 self.index.grok_text(pattern.name, pattern.definition, pattern.description),
@@ -153,7 +186,8 @@ class Registry:
         with self.lock:
             rows = self.connection.execute("""
                 SELECT family_id, revision, parser_json, specification_json, record_schema_json,
-                       evidence_json, family_description_json, parser_description_json, verification_json
+                       evidence_json, family_description_json, parser_description_json, verification_json,
+                       revision_id
                 FROM parser_families AS current
                 WHERE revision = (
                     SELECT MAX(revision) FROM parser_families
@@ -167,40 +201,112 @@ class Registry:
             if revision is None:
                 row = self.connection.execute(
                     "SELECT family_id, revision, parser_json, specification_json, record_schema_json, "
-                    "evidence_json, family_description_json, parser_description_json, verification_json "
+                    "evidence_json, family_description_json, parser_description_json, verification_json, revision_id "
                     "FROM parser_families WHERE family_id=? ORDER BY revision DESC LIMIT 1",
                     (family_id,),
                 ).fetchone()
             else:
                 row = self.connection.execute(
                     "SELECT family_id, revision, parser_json, specification_json, record_schema_json, "
-                    "evidence_json, family_description_json, parser_description_json, verification_json "
+                    "evidence_json, family_description_json, parser_description_json, verification_json, revision_id "
                     "FROM parser_families WHERE family_id=? AND revision=?",
                     (family_id, revision),
                 ).fetchone()
             return self._record(row) if row else None
 
-    def save_revision(self, plan: RevisionPlan) -> StoredRevision:
-        content = self._plan_content(plan)
-        serialized = tuple(json.dumps(value, ensure_ascii=False) for value in content.values())
+    def get_by_revision_id(self, revision_id: str) -> dict[str, Any] | None:
         with self.lock:
-            existing = self.connection.execute(
-                "SELECT parser_json, specification_json, record_schema_json, evidence_json, "
-                "family_description_json, parser_description_json, verification_json FROM parser_families "
-                "WHERE family_id=? AND revision=?",
-                (plan.family_id, plan.revision),
+            row = self.connection.execute(
+                "SELECT family_id, revision, parser_json, specification_json, record_schema_json, "
+                "evidence_json, family_description_json, parser_description_json, verification_json, revision_id "
+                "FROM parser_families WHERE revision_id=?",
+                (revision_id,),
             ).fetchone()
-            if existing is not None and existing != serialized:
-                raise ValueError("revision_exists_with_different_content")
-            status = "unchanged" if existing else "saved"
-            if not existing:
-                self.connection.execute(
-                    "INSERT INTO parser_families(family_id, revision, parser_json, specification_json, "
-                    "record_schema_json, evidence_json, family_description_json, parser_description_json, "
-                    "verification_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (plan.family_id, plan.revision, *serialized),
+            return self._record(row) if row else None
+
+    def representative_evidence(self, family_id: str, revision: int) -> list[str]:
+        evidence = self.evidence_for(family_id, revision)
+        if len(evidence) <= CROSS_FAMILY_EVIDENCE_LIMIT:
+            return evidence
+        indices = sorted({0, len(evidence) // 2, len(evidence) - 1})
+        return [evidence[index] for index in indices]
+
+    def cross_family_conflicts(self, plan: RevisionPlan) -> list[str]:
+        conflicts = []
+        for record in self.latest():
+            if record["family_id"] == plan.family_id:
+                continue
+            for raw in self.representative_evidence(record["family_id"], record["revision"]):
+                result = execute_parser(plan.parser, raw)
+                if not result.ok:
+                    continue
+                validation = grok.validate_result(result, plan.record_schema, plan.parser.constraints)
+                if validation["ok"]:
+                    raw_hash = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
+                    conflicts.append(
+                        f"cross_family_match:{record['family_id']}@{record['revision']}:{raw_hash}"
+                    )
+        return conflicts
+
+    def save_revision(self, plan: RevisionPlan) -> StoredRevision:
+        with self.lock:
+            existing = self.get_by_revision_id(plan.revision_id)
+            if existing is None:
+                same_slot = self.get(plan.family_id, plan.revision)
+                if same_slot is not None and same_slot["revision_id"] == plan.revision_id:
+                    existing = same_slot
+            if existing is not None and existing["family_id"] != plan.family_id:
+                raise ValueError("revision_id_family_mismatch")
+            status = "unchanged" if existing is not None else "saved"
+            stored_revision = existing["revision"] if existing is not None else plan.revision
+            revision_id = existing["revision_id"] if existing is not None else plan.revision_id
+            content = self._plan_content(plan)
+            if existing is not None:
+                content["verification"] = existing["verification"]
+                content["evidence"] = list(dict.fromkeys([
+                    *existing["evidence"],
+                    *plan.evidence,
+                ]))
+            else:
+                serialized = tuple(
+                    json.dumps(content[key], ensure_ascii=False)
+                    for key in (
+                        "parser", "specification", "record_schema", "evidence",
+                        "family_description", "parser_description", "verification",
+                    )
                 )
-                self.connection.commit()
+                try:
+                    self.connection.execute("BEGIN IMMEDIATE")
+                    conflicts = self.cross_family_conflicts(plan)
+                    if conflicts:
+                        raise ValueError(",".join(conflicts))
+                    self.connection.execute(
+                        "INSERT INTO parser_families(family_id, revision, revision_id, parser_json, "
+                        "specification_json, record_schema_json, evidence_json, family_description_json, "
+                        "parser_description_json, verification_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        (plan.family_id, plan.revision, plan.revision_id, *serialized),
+                    )
+                    self.connection.commit()
+                except sqlite3.IntegrityError:
+                    self.connection.rollback()
+                    existing = self.get_by_revision_id(plan.revision_id)
+                    if existing is None:
+                        same_slot = self.get(plan.family_id, plan.revision)
+                        if same_slot is not None and same_slot["revision_id"] == plan.revision_id:
+                            existing = same_slot
+                    if existing is None or existing["family_id"] != plan.family_id:
+                        raise ValueError("revision_exists_with_different_content")
+                    status = "unchanged"
+                    stored_revision = existing["revision"]
+                    revision_id = existing["revision_id"]
+                    content["verification"] = existing["verification"]
+                    content["evidence"] = list(dict.fromkeys([
+                        *existing["evidence"],
+                        *plan.evidence,
+                    ]))
+                except Exception:
+                    self.connection.rollback()
+                    raise
             for pattern in plan.parser.patterns:
                 existing_pattern = self.get_grok(pattern.name)
                 if existing_pattern["ok"]:
@@ -211,17 +317,18 @@ class Registry:
                 if not saved["ok"]:
                     raise ValueError(f"grok_registry_conflict:{pattern.name}")
             family_indexed = self.index.ensure(
-                f"family:{plan.family_id}@{plan.revision}",
+                f"family:{plan.family_id}@{stored_revision}",
                 self._index_text(plan),
             )
             parser_indexed = self.index.ensure(
-                f"parser:{plan.family_id}@{plan.revision}",
+                f"parser:{plan.family_id}@{stored_revision}",
                 self._parser_index_text(plan),
             )
             self.connection.commit()
         return StoredRevision(
             family_id=plan.family_id,
-            revision=plan.revision,
+            revision=stored_revision,
+            revision_id=revision_id,
             status=status,
             content=content,
             indexed=family_indexed and parser_indexed,
@@ -360,15 +467,19 @@ class Registry:
     def _record(self, row) -> dict[str, Any]:
         keys = (
             "family_id", "revision", "parser", "specification", "record_schema", "evidence",
-            "family_description", "parser_description", "verification",
+            "family_description", "parser_description", "verification", "revision_id",
         )
         values = list(row)
         for index in range(2, 9):
             values[index] = json.loads(values[index])
-        return dict(zip(keys, values, strict=True))
+        record = dict(zip(keys, values, strict=True))
+        if record["revision_id"] is None:
+            record["revision_id"] = canonical_revision_id(record)
+        return record
 
     def _plan_content(self, plan: RevisionPlan) -> dict[str, Any]:
         return {
+            "revision_id": plan.revision_id,
             "parser": plan.parser.model_dump(mode="json"),
             "specification": plan.specification.model_dump(mode="json"),
             "record_schema": [field.model_dump(mode="json") for field in plan.record_schema],

@@ -53,7 +53,7 @@ class SpecificationActivity:
             previous_specification.model_dump_json() if previous_specification else "null",
             review.model_dump_json() if review else "null",
         ])
-        return invoke_json(
+        specification = invoke_json(
             self.model,
             system,
             human,
@@ -62,6 +62,12 @@ class SpecificationActivity:
             tools=tools_for_stage("specification", self.registry),
             validator=lambda value: self.analysis_issues(value, interpretation),
         )
+        if not any(field.name == "raw" for field in specification.record_schema):
+            for field in specification.record_schema:
+                if field.name == "raw_message":
+                    field.name = "raw"
+                    field.source = "$"
+        return specification
 
     def _contract_issues(self, specification: SemanticSpecification) -> list[str]:
         paths = {layer.path for layer in specification.structure}

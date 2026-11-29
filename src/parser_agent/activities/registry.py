@@ -29,6 +29,7 @@ class RegistryActivity:
             ))
         parser = ParserDefinition.model_validate(record["parser"])
         return ParserBaseline(
+            revision_id=record["revision_id"],
             kind=parser.kind,
             layers=parser.layers,
             patterns={pattern.name: pattern.definition for pattern in parser.patterns},

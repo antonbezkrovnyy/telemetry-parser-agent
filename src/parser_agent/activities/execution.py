@@ -26,7 +26,7 @@ class ExecutionActivity:
                 RecordField.model_validate(field) for field in record["record_schema"]
             ]
             results.append(assess_candidate(
-                reference,
+                reference.model_copy(update={"revision_id": record["revision_id"]}),
                 parser,
                 record_schema,
                 observation.raw,

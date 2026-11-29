@@ -152,14 +152,30 @@ class ParserAgentWorkflow:
                         "required_output_contract_mismatch:",
                     ))
                 ]
-                review = ReviewReport(
-                    accepted=False,
-                    summary="Deterministic verification found specification coverage issues",
-                    issues=[
-                        ReviewIssue(area="specification", code=issue, message=issue)
-                        for issue in specification_issues
-                    ],
-                ) if specification_issues else None
+                analysis_issues = [
+                    issue for issue in verification.issues
+                    if issue.startswith("extraction_quality:opaque_analysis")
+                ]
+                if analysis_issues:
+                    review = ReviewReport(
+                        accepted=False,
+                        summary="Deterministic verification found no observed coverage trust anchor",
+                        issues=[
+                            ReviewIssue(area="analysis", code=issue, message=issue)
+                            for issue in analysis_issues
+                        ],
+                    )
+                elif specification_issues:
+                    review = ReviewReport(
+                        accepted=False,
+                        summary="Deterministic verification found specification coverage issues",
+                        issues=[
+                            ReviewIssue(area="specification", code=issue, message=issue)
+                            for issue in specification_issues
+                        ],
+                    )
+                else:
+                    review = None
                 continue
 
             request = ReviewRequest(

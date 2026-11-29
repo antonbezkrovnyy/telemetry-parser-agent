@@ -14,7 +14,7 @@ from parser_agent.contracts import (
     SemanticSpecification,
     VerificationReport,
 )
-from parser_agent.evaluation import evaluate_candidate
+from parser_agent.evaluation import evaluate_candidate, execute_parser
 from parser_agent.parsing import grok
 from parser_agent.registry import Registry
 
@@ -36,7 +36,7 @@ class VerificationActivity:
         issues = self._contract_issues(candidate, specification, analysis)
         if issues:
             return VerificationReport(ok=False, issues=issues)
-        return evaluate_candidate(
+        verification = evaluate_candidate(
             candidate.parser,
             specification.record_schema,
             candidate.observations,
@@ -45,6 +45,10 @@ class VerificationActivity:
             observation.raw,
             coverage.bindings if coverage is not None else None,
         )
+        anchor_issues = self._payload_anchor_issues(candidate, specification, analysis, observation.raw)
+        verification.issues.extend(anchor_issues)
+        verification.ok = verification.ok and not anchor_issues
+        return verification
 
     @activity.defn(name="verification.reuse")
     def reuse(
@@ -73,6 +77,9 @@ class VerificationActivity:
             analysis_raw=observation.raw,
             coverage_bindings=coverage.bindings if coverage is not None else None,
         )
+        anchor_issues = self._payload_anchor_issues(candidate, specification, analysis, observation.raw)
+        verification.issues.extend(anchor_issues)
+        verification.ok = verification.ok and not anchor_issues
         return ReviewRequest(
             observation=observation,
             analysis=analysis,
@@ -119,4 +126,41 @@ class VerificationActivity:
             existing = self.registry.get_grok(pattern.name)
             if existing["ok"] and existing["pattern"]["definition"] != pattern.definition:
                 issues.append(f"grok_registry_conflict:{pattern.name}")
+        return issues
+
+    def _payload_anchor_issues(
+        self,
+        candidate: ParserCandidate,
+        specification: SemanticSpecification,
+        analysis: InitialInterpretation,
+        raw: str,
+    ) -> list[str]:
+        issues = []
+        positive = execute_parser(candidate.parser, raw)
+        positive_valid = grok.validate_result(positive, specification.record_schema, candidate.parser.constraints)["ok"]
+        dispatch = candidate.family_description.dispatch
+        constrained_observations = {
+            (constraint.field, str(constraint.equals))
+            for constraint in candidate.parser.constraints
+            if constraint.equals is not None
+            and any(
+                item.proposed_name == constraint.field
+                and item.value == str(constraint.equals)
+                and item.confidence == "observed"
+                for item in analysis.observed_values
+            )
+        }
+        for anchor in analysis.stable_identifiers:
+            negative_raw = raw.replace(anchor, "\x00" * len(anchor)) if anchor else raw
+            negative = execute_parser(candidate.parser, negative_raw)
+            negative_valid = grok.validate_result(
+                negative, specification.record_schema, candidate.parser.constraints,
+            )["ok"]
+            if not anchor or anchor not in raw or not positive_valid or negative_raw == raw or negative_valid:
+                issues.append(f"payload_anchor_missing:{anchor}")
+            elif anchor not in dispatch and not any(
+                value in anchor and value in dispatch
+                for _, value in constrained_observations
+            ):
+                issues.append(f"payload_anchor_incoherent:{anchor}")
         return issues

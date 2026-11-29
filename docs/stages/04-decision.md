@@ -47,7 +47,7 @@ families = {item.candidate.family_id for item in matched}
 
 ### 5. Uncertainties → `unknown`
 
-Если кандидаты были исполнены, ни один не совпал, не сработало required-contract правило и `interpretation.uncertainties` непуст, возвращается `unknown`. Workflow не создаёт новый parser.
+Если кандидаты были исполнены, ни один не совпал и не сработало required-contract правило, то при пустом `interpretation.uncertainties` возвращается `unknown`. Исключение: если у всех candidates `parser_result.captures` пуст, возвращается `new_family` — расширять существующую грамматику нечего, а uncertainties остаются в analysis/feedback. Если хотя бы один capture есть, неопределённость по-прежнему приводит к `unknown`.
 
 ### 6. Ровно один неуспешный кандидат
 

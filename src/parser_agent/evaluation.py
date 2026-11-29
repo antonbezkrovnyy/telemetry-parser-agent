@@ -1,3 +1,6 @@
+import json
+import re
+
 from parser_agent.contracts import (
     CandidateEvidence,
     CandidateReference,
@@ -14,6 +17,7 @@ from parser_agent.contracts import (
     VerificationReport,
 )
 from parser_agent.parsing import grok, pipeline
+from parser_agent.provenance import span_issues
 
 
 def locate_value(raw: str, value: str) -> list[ValueOccurrence]:
@@ -74,6 +78,114 @@ def materialize_record(
             if constraint is not None:
                 record[field.name] = str(constraint.equals)
     return record
+
+
+_GROK_CAPTURE = re.compile(r"%\{([A-Za-z0-9_]+):([A-Za-z_][A-Za-z0-9_]*)\}")
+_INLINE_CAPTURE = re.compile(r"\(\?<([A-Za-z_][A-Za-z0-9_]*)>([^)]*)\)")
+_BROAD_REGEX = re.compile(r"(?<!\\)\.[*+]|\[(?:\\s\\S|\\d\\D|\\w\\W)\][*+]")
+_IPV4_PORT = re.compile(r"(?:[0-9]{1,3}\.){3}[0-9]{1,3}:[0-9]{1,5}")
+
+
+def _broad_capture_names(parser: ParserDefinition) -> set[str]:
+    names = set()
+
+    def inspect(pattern: str, definitions: dict[str, str]) -> None:
+        for match in _GROK_CAPTURE.finditer(pattern):
+            if _BROAD_REGEX.search(definitions.get(match.group(1), "")):
+                names.add(match.group(2))
+        for match in _INLINE_CAPTURE.finditer(pattern):
+            if _BROAD_REGEX.search(match.group(2)):
+                names.add(match.group(1))
+
+    if parser.kind == "grok":
+        definitions = {pattern.name: pattern.definition for pattern in parser.patterns}
+        for layer in parser.layers:
+            inspect(layer.pattern, definitions)
+    else:
+        for stage in parser.stages:
+            if stage.codec == "grok":
+                inspect(stage.params.get("pattern", ""), stage.params.get("patterns", {}))
+    return names
+
+
+def structured_value_probe(value: str) -> list[str]:
+    formats = []
+    stripped = value.strip()
+    if stripped.startswith(("{", "[")):
+        try:
+            parsed = json.loads(stripped)
+        except json.JSONDecodeError:
+            parsed = None
+        if isinstance(parsed, (dict, list)):
+            formats.append("json")
+    formats.extend(
+        candidate["format"]
+        for candidate in pipeline.probe_format(value)["candidates"]
+    )
+    if _IPV4_PORT.fullmatch(stripped):
+        formats.append("ip:port")
+    return list(dict.fromkeys(formats))
+
+
+def extraction_quality_issues(
+    parser: ParserDefinition,
+    analysis: InitialInterpretation,
+    result: ParserResult,
+    record_schema: list[RecordField],
+    constraints,
+    raw: str,
+    bindings: list[CoverageBinding] | None = None,
+) -> list[CoverageIssue]:
+    if not result.ok:
+        return []
+    issues = []
+    roles = {item.proposed_name: item.parser_requirement for item in analysis.observed_values}
+    if not any(
+        item.confidence == "observed"
+        and item.parser_requirement in {"required_output", "optional_output"}
+        for item in analysis.observed_values
+    ):
+        issues.append(CoverageIssue(
+            code="opaque_analysis",
+            message="No observed required/optional value provides a coverage trust anchor",
+        ))
+    bound_roles = dict(roles)
+    for binding in bindings or []:
+        role = roles.get(binding.observed_name)
+        if role is not None:
+            for field_name in binding.record_fields:
+                bound_roles[field_name] = role
+    record = materialize_record(result, record_schema, constraints, raw)
+    internal = _internal_captures(parser)
+    for field_name in sorted(_broad_capture_names(parser) & record.keys()):
+        if (
+            field_name in internal
+            or field_name in {"raw", "residual"}
+            or record[field_name] == raw
+        ):
+            continue
+        if field_name not in bound_roles:
+            issues.append(CoverageIssue(
+                code="broad_capture_without_role",
+                field=field_name,
+                message="A broad capture has no observed semantic role",
+            ))
+    for field_name, value in record.items():
+        if (
+            field_name in internal
+            or field_name in {"raw", "residual"}
+            or value == raw
+            or len(value) * 4 <= len(raw)
+        ):
+            continue
+        formats = structured_value_probe(value)
+        if formats:
+            issues.append(CoverageIssue(
+                code="structured_terminal_value",
+                field=field_name,
+                message=f"Terminal value contains nested structure: {','.join(formats)}",
+            ))
+    return issues
 
 
 def assess_coverage(
@@ -331,8 +443,12 @@ def evaluate_candidate(
             observations,
             parser.constraints,
         )
+    quality_issues = []
     for observation, result in zip(observations, evaluation["results"], strict=True):
         parser_result = execute_parser(parser, observation.raw)
+        detected_spans = span_issues(parser_result, observation.raw, require_complete=parser_result.ok)
+        result["issues"].extend(detected_spans)
+        result["ok"] = result["ok"] and not detected_spans
         result["record"] = materialize_record(parser_result, record_schema, parser.constraints, observation.raw)
         if analysis is not None and observation.raw == analysis_raw:
             coverage = assess_coverage(
@@ -343,9 +459,24 @@ def evaluate_candidate(
                 observation.raw,
                 coverage_bindings,
             )
+            detected = extraction_quality_issues(
+                parser,
+                analysis,
+                parser_result,
+                record_schema,
+                parser.constraints,
+                observation.raw,
+                coverage_bindings,
+            )
+            coverage.issues.extend(detected)
+            coverage.ok = not coverage.issues
+            quality_issues.extend(
+                f"extraction_quality:{issue.code}:{issue.field or ''}"
+                for issue in detected
+            )
             result["coverage"] = coverage.model_dump(mode="json")
             result["ok"] = result["ok"] and coverage.ok
-    issues = _contract_issues(parser, record_schema, evaluation["results"])
+    issues = [*quality_issues, *_contract_issues(parser, record_schema, evaluation["results"])]
     candidate_ok = bool(evaluation["results"]) and all(result["ok"] for result in evaluation["results"])
     report = VerificationReport(ok=candidate_ok and not issues, candidate=evaluation["results"], issues=issues)
     if baseline is not None:
@@ -386,6 +517,8 @@ def assess_candidate(
 ) -> CandidateEvidence:
     result = execute_parser(parser, raw)
     validation = grok.validate_result(result, record_schema, parser.constraints)
+    validation["issues"].extend(span_issues(result, raw, require_complete=result.ok))
+    validation["ok"] = not validation["issues"]
     coverage = assess_coverage(analysis, result, record_schema, parser.constraints, raw)
     record = materialize_record(result, record_schema, parser.constraints, raw)
     issues = [*validation["issues"], *(issue.message for issue in coverage.issues)]

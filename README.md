@@ -11,8 +11,16 @@
 ## Ключевые гарантии
 
 - `residual=""` недостаточно для reuse: проверяются observed values и output contract.
+- Verification отклоняет opaque analysis без trust anchors, broad captures без observed роли и терминальные значения с вложенной структурой >25% RAW.
+- Каждый stable identifier проходит positive/negative execution probe; parser обязан зависеть от anchor, а Family dispatch — содержать его или наблюдаемое constrained value.
 - Разные имена analysis/parser не запрещают reuse: `coverage.bind` предлагает semantic bindings, а код проверяет фактические record values; reviewer перепроверяет смысл.
 - LLM не вычисляет offsets; их получает детерминированный поиск и regex execution.
+- Каждый capture имеет абсолютные character и UTF-8 byte spans с layer provenance; verification проверяет missing spans, bounds и overlaps.
+- JSON поддерживает nested objects/arrays, duplicate/depth checks, capture-safe flatten и явный fields mapping; JSON→JSON pipelines сохраняют offsets через составные escape maps.
+- XML поддерживает attributes/leaf text, CDATA, comments, entities и fields mapping; DTD/ENTITY запрещены, nested XML сохраняет provenance.
+- LEEF v1/v2 поддерживает tab/caret/hex delimiters и escaped extension values; CEE поддерживает JSON Event, flat records и `@cee:` prefix с точными spans.
+- Syslog RFC3164/RFC5424 envelopes поддерживают optional app/year, PID, NILVALUE, BOM и structured data escapes с вложенными JSON/XML/KV pipelines.
+- Base64/percent decode stages проверяют UTF-8 и сохраняют codepoint→encoded group maps; все 100 пар форматов покрыты deterministic tests.
 - Имена parser-полей capture-safe: `[A-Za-z_][A-Za-z0-9_]*`; dotted taxonomy и `@field` запрещены до отдельного mapping.
 - Reuse и новый кандидат проходят отдельный reviewer ReAct-агент.
 - `extend_layer/new_variant` определяются фактическим diff с baseline после проверки.
@@ -20,6 +28,8 @@
 - Parser извлекает наблюдаемый синтаксис без derived fields и arithmetic/semantic acceptance gates; FamilyDescription не содержит instance-specific dynamic values.
 - Исправления направляются в analysis, specification или construction по владельцу ошибки.
 - Family сохраняет workflow, а не модель.
+- `revision_id` — SHA-256 canonical parser/specification/schema/descriptions; одинаковый content дедуплицируется даже при гонке workflow, evidence объединяется без перезаписи ревизии.
+- Перед сохранением parser исполняется на start/middle/end evidence чужих Families; совпадение отклоняется в той же `BEGIN IMMEDIATE` транзакции.
 - Каждое успешное применение записывается в `parser_evidence` без изменения старой ревизии.
 - Grok registry хранит полные определения, описания, examples и отдельные embeddings.
 
@@ -176,13 +186,18 @@ uv run pytest -q
 
 Регрессионный набор включает реальные Temporal test-server workflows и детерминированные проверки:
 
-- catch-all не может повторно использоваться при непокрытых полях;
+- catch-all не может повторно использоваться при непокрытых полях, opaque analysis, broad capture без роли или structured terminal value;
+- маленький explicit free-text допустим; nested JSON/IP:port probes детерминированы;
 - reviewer отклоняет неполный reuse и отправляет в analysis;
 - полный ASA создаёт новую ревизию;
 - reuse с другими IP/ports дополняет evidence ledger;
 - semantic alias проходит coverage.bind + verification.reuse + review; value/required mismatch отклоняются;
 - contains/decomposes требуют фактических компонентов; одинаковые repeated values не доказывают несколько полей;
 - rejected alias reuse выравнивает specification до первого construction и сохраняет budget на финальный review;
+- при отсутствии captures у всех candidates разрешена new_family с uncertainties; partial capture оставляет unknown;
+- одиночное `raw_message` канонизируется в `raw` без duplicate-переименования;
+- canonical revision_id не зависит от evidence/verification; concurrent save дедуплицируется, legacy NULL не backfill-ится;
+- nested spans сохраняют character/UTF-8 offsets и layer; missing/duplicate/partial overlap отклоняются, parent containment допустим;
 - inherited bindings применяются в verification нового candidate; `<132>` → `132` не требует отказа от нормализации;
 - required-output conflict создаёт новую variant-ревизию с baseline regression, несмотря на unrelated uncertainty;
 - TCP/UDP → ICMP проходит regression и классифицируется `extend_layer`;
@@ -207,7 +222,9 @@ uv run pytest -q
 | `src/parser_agent/llm.py` | Native ReAct runner, recursion/final-response limits, Pydantic и semantic validators. |
 | `src/parser_agent/tools.py` | Все tools, наборы по этапам, middleware ошибок и tool logging. |
 | `src/parser_agent/evaluation.py` | Offsets, coverage, materialized record, contract invariants, execution, regression и diff. |
-| `src/parser_agent/registry.py` | SQLite, Grok/Family registry, idempotency, feedback и evidence ledger. |
+| `src/parser_agent/registry.py` | SQLite, Grok/Family registry, content-hash dedup, idempotency, feedback и evidence ledger. |
+| `src/parser_agent/revisions.py` | Canonical content serialization и SHA-256 revision_id. |
+| `src/parser_agent/provenance.py` | Capture spans, nested character/UTF-8 offsets и overlap validation. |
 | `src/parser_agent/indexing.py` | Grok/Family/parser embeddings, semantic и lexical search. |
 | `src/parser_agent/observability.py` | Logging setup и Temporal activity interceptor. |
 | `src/parser_agent/phoenix.py` | Phoenix setup, полные CHAIN/LLM/TOOL inputs/outputs, token counts и credential redaction. |
@@ -226,10 +243,24 @@ uv run pytest -q
 | `activities/acceptance.py` | Created/reused/unknown, research results и evidence ledger. |
 | `src/parser_agent/parsing/__init__.py` | Пакет исполнителей без собственной логики. |
 | `src/parser_agent/parsing/grok.py` | Grok compile/execute/layers/examples/schema/constraints. |
-| `src/parser_agent/parsing/pipeline.py` | Grok/CEF/CSV/KV pipeline и probes. |
+| `src/parser_agent/parsing/pipeline.py` | Grok/JSON/CEF/CSV/KV pipeline, nested sources, transforms и probes. |
+| `src/parser_agent/parsing/json_codec.py` | Span-aware JSON parser, flatten/fields mapping, duplicate/depth checks и escape maps. |
+| `src/parser_agent/parsing/xml_codec.py` | Expat XML parser, attributes/leaf text, CDATA/entities, DTD rejection и provenance. |
+| `src/parser_agent/parsing/leef.py` | LEEF v1/v2 headers, custom/hex delimiters и extension spans. |
+| `src/parser_agent/parsing/cee.py` | CEE JSON Event/flat records, `@cee:` prefix и identity checks. |
+| `src/parser_agent/parsing/syslog.py` | RFC3164/RFC5424 envelopes, optional app/year/PID, BOM, structured data и SD escape maps. |
+| `src/parser_agent/parsing/transforms.py` | Base64/percent decoding, UTF-8 validation и codepoint→encoded group maps. |
+| `src/parser_agent/limits.py` | Общие лимиты RAW bytes, stages, depth и output fields. |
 | `tests/test_evaluation.py` | Diff, ICMP regression, optional/static fields и offsets. |
 | `tests/test_workflow.py` | Temporal false-reuse/review/evidence scenarios. |
 | `tests/test_stage_workflow.py` | Изолированные StageWorkflow, whitelist, input validation и JSON output files. |
 | `tests/test_phoenix.py` | Token usage, missing usage, полный content и credential redaction на in-memory OTel exporter. |
+| `tests/test_revisions.py` | Canonical revision_id, content dedup, evidence merge, legacy schema, SQLite races и cross-family negatives. |
+| `tests/test_provenance.py` | Nested Grok/pipeline spans, Unicode/UTF-8, CEF/CSV/KV escaping и overlap negatives. |
+| `tests/test_json_codec.py` | JSON flatten/select, Unicode, malformed/depth/size и single/double escaped nested pipelines. |
+| `tests/test_xml_codec.py` | XML attributes/text, entities, CDATA, DTD/malformed/depth и nested XML/JSON pipelines. |
+| `tests/test_leef_cee.py` | LEEF tab/caret/hex delimiters и CEE Event/flat/prefix/nested JSON. |
+| `tests/test_syslog.py` | RFC3164/RFC5424 envelopes, NILVALUE/BOM, SD escapes и nested JSON/XML pipelines. |
+| `tests/test_transforms.py` | Base64/percent decoding, UTF-8, double percent и матрица 100 совместимых пар. |
 
 При изменении назначения файла обновляйте эту таблицу и соответствующие документы в `docs/`.
