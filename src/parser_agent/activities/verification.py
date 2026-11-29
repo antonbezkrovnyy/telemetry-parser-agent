@@ -119,8 +119,7 @@ class VerificationActivity:
         if candidate.parser.kind != "grok":
             return issues
         issues.extend(
-            f"grok_pattern_validation_failed:{issue}"
-            for issue in grok.validate_patterns(candidate.parser.patterns)
+            f"grok_pattern_validation_failed:{issue}" for issue in grok.validate_patterns(candidate.parser.patterns)
         )
         for pattern in candidate.parser.patterns:
             existing = self.registry.get_grok(pattern.name)
@@ -154,13 +153,14 @@ class VerificationActivity:
             negative_raw = raw.replace(anchor, "\x00" * len(anchor)) if anchor else raw
             negative = execute_parser(candidate.parser, negative_raw)
             negative_valid = grok.validate_result(
-                negative, specification.record_schema, candidate.parser.constraints,
+                negative,
+                specification.record_schema,
+                candidate.parser.constraints,
             )["ok"]
             if not anchor or anchor not in raw or not positive_valid or negative_raw == raw or negative_valid:
                 issues.append(f"payload_anchor_missing:{anchor}")
             elif anchor not in dispatch and not any(
-                value in anchor and value in dispatch
-                for _, value in constrained_observations
+                value in anchor and value in dispatch for _, value in constrained_observations
             ):
                 issues.append(f"payload_anchor_incoherent:{anchor}")
         return issues

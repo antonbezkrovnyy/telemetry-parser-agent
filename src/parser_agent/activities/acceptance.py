@@ -1,3 +1,5 @@
+from typing import Any
+
 from temporalio import activity
 
 from parser_agent.contracts import (
@@ -25,12 +27,14 @@ class AcceptanceActivity:
     def reuse(self, reference: CandidateReference, request: ReviewRequest) -> ResearchOutcome:
         record = self.registry.get(reference.family_id, reference.revision)
         if record is None:
-            raise StageFailure(StageError(
-                stage="acceptance",
-                code="revision_not_found",
-                message="The revision selected for reuse no longer exists",
-                evidence=[reference.model_dump_json()],
-            ))
+            raise StageFailure(
+                StageError(
+                    stage="acceptance",
+                    code="revision_not_found",
+                    message="The revision selected for reuse no longer exists",
+                    evidence=[reference.model_dump_json()],
+                )
+            )
         response = self._response(record)
         research_id = self.registry.save_research(
             response.model_dump(mode="json"),
@@ -93,7 +97,7 @@ class AcceptanceActivity:
         )
         return ResearchOutcome(status="unknown", reason=decision.reason)
 
-    def _response(self, record: dict) -> Response:
+    def _response(self, record: dict[str, Any]) -> Response:
         specification = SemanticSpecification.model_validate(record["specification"])
         return Response(
             **specification.model_dump(),

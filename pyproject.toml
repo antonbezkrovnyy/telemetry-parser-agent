@@ -25,12 +25,42 @@ parser-agent-stage = "parser_agent.cli:stage_main"
 
 [dependency-groups]
 dev = [
+    "mypy>=2.4.1",
     "opentelemetry-sdk>=1.45.2",
     "pytest>=9.0.2",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.6",
+    "types-regex>=2026.11.25.20261127",
 ]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "PTH", "RUF", "S", "TRY", "BLE"]
+ignore = ["E501", "RUF001", "TRY003", "TRY300", "TRY301", "TRY400"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = ["S101"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = ["src", "tests"]
+plugins = ["pydantic.mypy"]
+
+[tool.coverage.run]
+branch = true
+source = ["src/parser_agent"]
+
+[tool.coverage.report]
+fail_under = 100
+show_missing = true
+skip_covered = true
 
 [build-system]
 requires = ["hatchling"]

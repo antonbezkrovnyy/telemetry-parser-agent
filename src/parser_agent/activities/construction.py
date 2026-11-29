@@ -61,16 +61,18 @@ class ConstructionActivity:
             "on all observations and the baseline. Correct every error or ok=false and repeat execution. "
             "Address previous verification and review parser issues before returning the complete candidate."
         )
-        human = "\n".join([
-            observation.model_dump_json(),
-            analysis.model_dump_json(),
-            specification.model_dump_json(),
-            decision.model_dump_json(),
-            baseline.model_dump_json() if baseline else "null",
-            previous_candidate.model_dump_json() if previous_candidate else "null",
-            previous_verification.model_dump_json() if previous_verification else "null",
-            review.model_dump_json() if review else "null",
-        ])
+        human = "\n".join(
+            [
+                observation.model_dump_json(),
+                analysis.model_dump_json(),
+                specification.model_dump_json(),
+                decision.model_dump_json(),
+                baseline.model_dump_json() if baseline else "null",
+                previous_candidate.model_dump_json() if previous_candidate else "null",
+                previous_verification.model_dump_json() if previous_verification else "null",
+                review.model_dump_json() if review else "null",
+            ]
+        )
         return invoke_json(
             self.model,
             system,

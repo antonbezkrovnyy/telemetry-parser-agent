@@ -1,8 +1,8 @@
 import hashlib
 import json
-from pathlib import Path
 import re
 import sqlite3
+from pathlib import Path
 from threading import RLock
 from typing import Any
 
@@ -11,7 +11,6 @@ from parser_agent.evaluation import execute_parser
 from parser_agent.indexing import SemanticIndex
 from parser_agent.parsing import grok
 from parser_agent.revisions import canonical_revision_id
-
 
 CROSS_FAMILY_EVIDENCE_LIMIT = 3
 
@@ -75,14 +74,11 @@ class Registry:
         self.connection = sqlite3.connect(path, check_same_thread=False)
         self.lock = RLock()
         self.connection.executescript(SCHEMA)
-        columns = {
-            row[1] for row in self.connection.execute("PRAGMA table_info(parser_families)")
-        }
+        columns = {row[1] for row in self.connection.execute("PRAGMA table_info(parser_families)")}
         if "revision_id" not in columns:
             self.connection.execute("ALTER TABLE parser_families ADD COLUMN revision_id TEXT")
         self.connection.execute(
-            "CREATE UNIQUE INDEX IF NOT EXISTS parser_families_revision_id "
-            "ON parser_families(revision_id)"
+            "CREATE UNIQUE INDEX IF NOT EXISTS parser_families_revision_id ON parser_families(revision_id)"
         )
         self.connection.commit()
         self.index = SemanticIndex(self.connection)
@@ -99,7 +95,7 @@ class Registry:
         with self.lock:
             return self.index.search(query, "parser")
 
-    def search_grok(self, query: str, semantic: bool = False) -> dict:
+    def search_grok(self, query: str, semantic: bool = False) -> dict[str, Any]:
         with self.lock:
             if semantic:
                 result = self.index.search_grok(query)
@@ -114,7 +110,7 @@ class Registry:
             ).fetchall()
             return {"ok": True, "patterns": [self._grok_record(row) for row in rows]}
 
-    def save_grok(self, pattern: GrokPattern) -> dict:
+    def save_grok(self, pattern: GrokPattern) -> dict[str, Any]:
         with self.lock:
             payload = (
                 pattern.definition,
@@ -171,7 +167,7 @@ class Registry:
                 "indexed": indexed,
             }
 
-    def get_grok(self, name: str) -> dict:
+    def get_grok(self, name: str) -> dict[str, Any]:
         with self.lock:
             row = self.connection.execute(
                 "SELECT name, definition, description, positive_examples_json, negative_examples_json "
@@ -232,7 +228,7 @@ class Registry:
         return [evidence[index] for index in indices]
 
     def cross_family_conflicts(self, plan: RevisionPlan) -> list[str]:
-        conflicts = []
+        conflicts: list[str] = []
         for record in self.latest():
             if record["family_id"] == plan.family_id:
                 continue
@@ -243,14 +239,15 @@ class Registry:
                 validation = grok.validate_result(result, plan.record_schema, plan.parser.constraints)
                 if validation["ok"]:
                     raw_hash = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
-                    conflicts.append(
-                        f"cross_family_match:{record['family_id']}@{record['revision']}:{raw_hash}"
-                    )
+                    conflicts.append(f"cross_family_match:{record['family_id']}@{record['revision']}:{raw_hash}")
         return conflicts
 
     def save_revision(self, plan: RevisionPlan) -> StoredRevision:
+        plan_revision_id = plan.revision_id
+        if plan_revision_id is None:
+            raise ValueError("revision_id_required")
         with self.lock:
-            existing = self.get_by_revision_id(plan.revision_id)
+            existing = self.get_by_revision_id(plan_revision_id)
             if existing is None:
                 same_slot = self.get(plan.family_id, plan.revision)
                 if same_slot is not None and same_slot["revision_id"] == plan.revision_id:
@@ -259,20 +256,29 @@ class Registry:
                 raise ValueError("revision_id_family_mismatch")
             status = "unchanged" if existing is not None else "saved"
             stored_revision = existing["revision"] if existing is not None else plan.revision
-            revision_id = existing["revision_id"] if existing is not None else plan.revision_id
+            revision_id = existing["revision_id"] if existing is not None else plan_revision_id
             content = self._plan_content(plan)
             if existing is not None:
                 content["verification"] = existing["verification"]
-                content["evidence"] = list(dict.fromkeys([
-                    *existing["evidence"],
-                    *plan.evidence,
-                ]))
+                content["evidence"] = list(
+                    dict.fromkeys(
+                        [
+                            *existing["evidence"],
+                            *plan.evidence,
+                        ]
+                    )
+                )
             else:
                 serialized = tuple(
                     json.dumps(content[key], ensure_ascii=False)
                     for key in (
-                        "parser", "specification", "record_schema", "evidence",
-                        "family_description", "parser_description", "verification",
+                        "parser",
+                        "specification",
+                        "record_schema",
+                        "evidence",
+                        "family_description",
+                        "parser_description",
+                        "verification",
                     )
                 )
                 try:
@@ -287,23 +293,27 @@ class Registry:
                         (plan.family_id, plan.revision, plan.revision_id, *serialized),
                     )
                     self.connection.commit()
-                except sqlite3.IntegrityError:
+                except sqlite3.IntegrityError as error:
                     self.connection.rollback()
-                    existing = self.get_by_revision_id(plan.revision_id)
+                    existing = self.get_by_revision_id(plan_revision_id)
                     if existing is None:
                         same_slot = self.get(plan.family_id, plan.revision)
                         if same_slot is not None and same_slot["revision_id"] == plan.revision_id:
                             existing = same_slot
                     if existing is None or existing["family_id"] != plan.family_id:
-                        raise ValueError("revision_exists_with_different_content")
+                        raise ValueError("revision_exists_with_different_content") from error
                     status = "unchanged"
                     stored_revision = existing["revision"]
                     revision_id = existing["revision_id"]
                     content["verification"] = existing["verification"]
-                    content["evidence"] = list(dict.fromkeys([
-                        *existing["evidence"],
-                        *plan.evidence,
-                    ]))
+                    content["evidence"] = list(
+                        dict.fromkeys(
+                            [
+                                *existing["evidence"],
+                                *plan.evidence,
+                            ]
+                        )
+                    )
                 except Exception:
                     self.connection.rollback()
                     raise
@@ -358,8 +368,7 @@ class Registry:
             if record is None:
                 return []
             rows = self.connection.execute(
-                "SELECT raw FROM parser_evidence WHERE family_id=? AND parser_revision=? "
-                "ORDER BY created_at, raw_hash",
+                "SELECT raw FROM parser_evidence WHERE family_id=? AND parser_revision=? ORDER BY created_at, raw_hash",
                 (family_id, revision),
             ).fetchall()
             return list(dict.fromkeys([*record["evidence"], *(row[0] for row in rows)]))
@@ -381,6 +390,8 @@ class Registry:
                 (operation_id, payload),
             )
             self.connection.commit()
+            if cursor.lastrowid is None:
+                raise RuntimeError("sqlite_rowid_missing")
             return int(cursor.lastrowid)
 
     def report_feedback(
@@ -401,14 +412,15 @@ class Registry:
                 if existing:
                     return int(existing[0])
             cursor = self.connection.execute(
-                "INSERT INTO feedback(operation_id, stage, category, summary, evidence_json) "
-                "VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO feedback(operation_id, stage, category, summary, evidence_json) VALUES (?, ?, ?, ?, ?)",
                 (operation_id, stage, category, summary, payload),
             )
             self.connection.commit()
+            if cursor.lastrowid is None:
+                raise RuntimeError("sqlite_rowid_missing")
             return int(cursor.lastrowid)
 
-    def list_feedback(self, status: str | None = "open", limit: int = 50) -> dict:
+    def list_feedback(self, status: str | None = "open", limit: int = 50) -> dict[str, Any]:
         if not 1 <= limit <= 200:
             raise ValueError("limit must be between 1 and 200")
         with self.lock:
@@ -426,18 +438,17 @@ class Registry:
                 ).fetchall()
             return {"ok": True, "feedback": [self._feedback_record(row) for row in rows]}
 
-    def get_feedback(self, feedback_id: int) -> dict:
+    def get_feedback(self, feedback_id: int) -> dict[str, Any]:
         with self.lock:
             row = self.connection.execute(
-                "SELECT id, stage, category, summary, evidence_json, status, created_at "
-                "FROM feedback WHERE id=?",
+                "SELECT id, stage, category, summary, evidence_json, status, created_at FROM feedback WHERE id=?",
                 (feedback_id,),
             ).fetchone()
             if not row:
                 return {"ok": False, "error": "not_found", "id": feedback_id}
             return {"ok": True, "feedback": self._feedback_record(row)}
 
-    def _grok_record(self, row) -> dict[str, Any]:
+    def _grok_record(self, row: Any) -> dict[str, Any]:
         name, definition, description, positive, negative = row
         return {
             "name": name,
@@ -445,15 +456,18 @@ class Registry:
             "description": description,
             "positive_examples": json.loads(positive),
             "negative_examples": json.loads(negative),
-            "dependencies": sorted({
-                match[0] for match in re.findall(
-                    r"%\{([A-Za-z0-9_]+)(?::[A-Za-z_][A-Za-z0-9_]*)?\}",
-                    definition,
-                )
-            }),
+            "dependencies": sorted(
+                {
+                    match
+                    for match in re.findall(
+                        r"%\{([A-Za-z0-9_]+)(?::[A-Za-z_][A-Za-z0-9_]*)?\}",
+                        definition,
+                    )
+                }
+            ),
         }
 
-    def _feedback_record(self, row) -> dict[str, Any]:
+    def _feedback_record(self, row: Any) -> dict[str, Any]:
         return {
             "id": row[0],
             "stage": row[1],
@@ -464,10 +478,18 @@ class Registry:
             "created_at": row[6],
         }
 
-    def _record(self, row) -> dict[str, Any]:
+    def _record(self, row: Any) -> dict[str, Any]:
         keys = (
-            "family_id", "revision", "parser", "specification", "record_schema", "evidence",
-            "family_description", "parser_description", "verification", "revision_id",
+            "family_id",
+            "revision",
+            "parser",
+            "specification",
+            "record_schema",
+            "evidence",
+            "family_description",
+            "parser_description",
+            "verification",
+            "revision_id",
         )
         values = list(row)
         for index in range(2, 9):
@@ -490,15 +512,19 @@ class Registry:
         }
 
     def _index_text(self, plan: RevisionPlan) -> str:
-        return "\n".join([
-            plan.family_id,
-            plan.specification.model_dump_json(),
-            plan.family_description.model_dump_json(),
-        ])
+        return "\n".join(
+            [
+                plan.family_id,
+                plan.specification.model_dump_json(),
+                plan.family_description.model_dump_json(),
+            ]
+        )
 
     def _parser_index_text(self, plan: RevisionPlan) -> str:
-        return "\n".join([
-            plan.family_id,
-            plan.parser_description.model_dump_json(),
-            plan.parser.model_dump_json(),
-        ])
+        return "\n".join(
+            [
+                plan.family_id,
+                plan.parser_description.model_dump_json(),
+                plan.parser.model_dump_json(),
+            ]
+        )

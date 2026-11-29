@@ -1,5 +1,6 @@
 import json
 import re
+from typing import Any
 
 from parser_agent.contracts import (
     CandidateEvidence,
@@ -7,6 +8,7 @@ from parser_agent.contracts import (
     CoverageBinding,
     CoverageIssue,
     CoverageReport,
+    FieldConstraint,
     InitialInterpretation,
     Observation,
     ParserBaseline,
@@ -59,7 +61,7 @@ def execute_parser(parser: ParserDefinition, raw: str) -> ParserResult:
 def materialize_record(
     result: ParserResult,
     record_schema: list[RecordField],
-    constraints,
+    constraints: list[FieldConstraint],
     raw: str,
 ) -> dict[str, str]:
     record = {}
@@ -74,7 +76,9 @@ def materialize_record(
             record[field.name] = value
             continue
         if field.category == "static":
-            constraint = next((rule for rule in constraints if rule.field == field.name and rule.equals is not None), None)
+            constraint = next(
+                (rule for rule in constraints if rule.field == field.name and rule.equals is not None), None
+            )
             if constraint is not None:
                 record[field.name] = str(constraint.equals)
     return record
@@ -118,10 +122,7 @@ def structured_value_probe(value: str) -> list[str]:
             parsed = None
         if isinstance(parsed, (dict, list)):
             formats.append("json")
-    formats.extend(
-        candidate["format"]
-        for candidate in pipeline.probe_format(value)["candidates"]
-    )
+    formats.extend(candidate["format"] for candidate in pipeline.probe_format(value)["candidates"])
     if _IPV4_PORT.fullmatch(stripped):
         formats.append("ip:port")
     return list(dict.fromkeys(formats))
@@ -132,7 +133,7 @@ def extraction_quality_issues(
     analysis: InitialInterpretation,
     result: ParserResult,
     record_schema: list[RecordField],
-    constraints,
+    constraints: list[FieldConstraint],
     raw: str,
     bindings: list[CoverageBinding] | None = None,
 ) -> list[CoverageIssue]:
@@ -141,14 +142,15 @@ def extraction_quality_issues(
     issues = []
     roles = {item.proposed_name: item.parser_requirement for item in analysis.observed_values}
     if not any(
-        item.confidence == "observed"
-        and item.parser_requirement in {"required_output", "optional_output"}
+        item.confidence == "observed" and item.parser_requirement in {"required_output", "optional_output"}
         for item in analysis.observed_values
     ):
-        issues.append(CoverageIssue(
-            code="opaque_analysis",
-            message="No observed required/optional value provides a coverage trust anchor",
-        ))
+        issues.append(
+            CoverageIssue(
+                code="opaque_analysis",
+                message="No observed required/optional value provides a coverage trust anchor",
+            )
+        )
     bound_roles = dict(roles)
     for binding in bindings or []:
         role = roles.get(binding.observed_name)
@@ -158,33 +160,28 @@ def extraction_quality_issues(
     record = materialize_record(result, record_schema, constraints, raw)
     internal = _internal_captures(parser)
     for field_name in sorted(_broad_capture_names(parser) & record.keys()):
-        if (
-            field_name in internal
-            or field_name in {"raw", "residual"}
-            or record[field_name] == raw
-        ):
+        if field_name in internal or field_name in {"raw", "residual"} or record[field_name] == raw:
             continue
         if field_name not in bound_roles:
-            issues.append(CoverageIssue(
-                code="broad_capture_without_role",
-                field=field_name,
-                message="A broad capture has no observed semantic role",
-            ))
+            issues.append(
+                CoverageIssue(
+                    code="broad_capture_without_role",
+                    field=field_name,
+                    message="A broad capture has no observed semantic role",
+                )
+            )
     for field_name, value in record.items():
-        if (
-            field_name in internal
-            or field_name in {"raw", "residual"}
-            or value == raw
-            or len(value) * 4 <= len(raw)
-        ):
+        if field_name in internal or field_name in {"raw", "residual"} or value == raw or len(value) * 4 <= len(raw):
             continue
         formats = structured_value_probe(value)
         if formats:
-            issues.append(CoverageIssue(
-                code="structured_terminal_value",
-                field=field_name,
-                message=f"Terminal value contains nested structure: {','.join(formats)}",
-            ))
+            issues.append(
+                CoverageIssue(
+                    code="structured_terminal_value",
+                    field=field_name,
+                    message=f"Terminal value contains nested structure: {','.join(formats)}",
+                )
+            )
     return issues
 
 
@@ -192,7 +189,7 @@ def assess_coverage(
     analysis: InitialInterpretation,
     result: ParserResult,
     record_schema: list[RecordField],
-    constraints,
+    constraints: list[FieldConstraint],
     raw: str,
     bindings: list[CoverageBinding] | None = None,
 ) -> CoverageReport:
@@ -203,56 +200,67 @@ def assess_coverage(
     applicable_names = {
         item.proposed_name
         for item in analysis.observed_values
-        if item.confidence == "observed"
-        and item.parser_requirement in {"required_output", "optional_output"}
+        if item.confidence == "observed" and item.parser_requirement in {"required_output", "optional_output"}
     }
     bindings_by_observed = {}
     bound_fields = {}
     covered = set()
     issues = []
-    for binding in proposed_bindings:
-        name = binding.observed_name
+    for proposed_binding in proposed_bindings:
+        name = proposed_binding.observed_name
         if name in bindings_by_observed:
-            issues.append(CoverageIssue(
-                code="duplicate_coverage_binding",
-                field=name,
-                message="An observed value has more than one coverage binding",
-            ))
+            issues.append(
+                CoverageIssue(
+                    code="duplicate_coverage_binding",
+                    field=name,
+                    message="An observed value has more than one coverage binding",
+                )
+            )
         else:
-            bindings_by_observed[name] = binding
+            bindings_by_observed[name] = proposed_binding
         if name not in observed_names:
-            issues.append(CoverageIssue(
-                code="binding_unknown_observed_value",
-                field=name,
-                message="A coverage binding references an unknown observed value",
-            ))
+            issues.append(
+                CoverageIssue(
+                    code="binding_unknown_observed_value",
+                    field=name,
+                    message="A coverage binding references an unknown observed value",
+                )
+            )
         elif name not in applicable_names:
-            issues.append(CoverageIssue(
-                code="binding_not_applicable",
-                field=name,
-                message="Only observed required or optional values can have coverage bindings",
-            ))
-        if (binding.relation == "decomposes") != (len(binding.record_fields) > 1):
-            issues.append(CoverageIssue(
-                code="binding_arity_mismatch",
-                field=name,
-                message="Exact/contains require one field; decomposes requires at least two fields",
-            ))
-        for field_name in binding.record_fields:
+            issues.append(
+                CoverageIssue(
+                    code="binding_not_applicable",
+                    field=name,
+                    message="Only observed required or optional values can have coverage bindings",
+                )
+            )
+        if (proposed_binding.relation == "decomposes") != (len(proposed_binding.record_fields) > 1):
+            issues.append(
+                CoverageIssue(
+                    code="binding_arity_mismatch",
+                    field=name,
+                    message="Exact/contains require one field; decomposes requires at least two fields",
+                )
+            )
+        for field_name in proposed_binding.record_fields:
             if field_name not in schema:
-                issues.append(CoverageIssue(
-                    code="binding_field_not_declared",
-                    field=field_name,
-                    evidence_value=name,
-                    message="A coverage binding references a field outside the record schema",
-                ))
+                issues.append(
+                    CoverageIssue(
+                        code="binding_field_not_declared",
+                        field=field_name,
+                        evidence_value=name,
+                        message="A coverage binding references a field outside the record schema",
+                    )
+                )
             if field_name in bound_fields:
-                issues.append(CoverageIssue(
-                    code="binding_field_reused",
-                    field=field_name,
-                    evidence_value=name,
-                    message="A record field cannot prove multiple observed values",
-                ))
+                issues.append(
+                    CoverageIssue(
+                        code="binding_field_reused",
+                        field=field_name,
+                        evidence_value=name,
+                        message="A record field cannot prove multiple observed values",
+                    )
+                )
             else:
                 bound_fields[field_name] = name
     for item in analysis.observed_values:
@@ -261,48 +269,58 @@ def assess_coverage(
         name = item.proposed_name
         field = schema.get(name)
         if field is not None and item.parser_requirement == "required_output" and not field.required:
-            issues.append(CoverageIssue(
-                code="required_output_contract_mismatch",
-                field=name,
-                evidence_value=item.value,
-                message="A required observed value is declared optional",
-            ))
+            issues.append(
+                CoverageIssue(
+                    code="required_output_contract_mismatch",
+                    field=name,
+                    evidence_value=item.value,
+                    message="A required observed value is declared optional",
+                )
+            )
             continue
         actual = record.get(name)
         binding = bindings_by_observed.get(name)
         if field is not None and actual == item.value:
             if binding is not None:
-                issues.append(CoverageIssue(
-                    code="binding_redundant_exact_match",
-                    field=name,
-                    evidence_value=item.value,
-                    message="A directly matched observed value does not need a binding",
-                ))
+                issues.append(
+                    CoverageIssue(
+                        code="binding_redundant_exact_match",
+                        field=name,
+                        evidence_value=item.value,
+                        message="A directly matched observed value does not need a binding",
+                    )
+                )
             elif name in covered:
-                issues.append(CoverageIssue(
-                    code="binding_field_reused",
-                    field=name,
-                    evidence_value=item.value,
-                    message="A record field cannot prove multiple observed values",
-                ))
+                issues.append(
+                    CoverageIssue(
+                        code="binding_field_reused",
+                        field=name,
+                        evidence_value=item.value,
+                        message="A record field cannot prove multiple observed values",
+                    )
+                )
             else:
                 covered.add(name)
             continue
         if binding is None:
             if field is None:
-                issues.append(CoverageIssue(
-                    code="observed_field_not_declared",
-                    field=name,
-                    evidence_value=item.value,
-                    message="An observed value has no field in the record schema",
-                ))
+                issues.append(
+                    CoverageIssue(
+                        code="observed_field_not_declared",
+                        field=name,
+                        evidence_value=item.value,
+                        message="An observed value has no field in the record schema",
+                    )
+                )
             else:
-                issues.append(CoverageIssue(
-                    code="uncovered_observed_field",
-                    field=name,
-                    evidence_value=item.value,
-                    message=f"Observed value is not materialized; actual={actual!r}",
-                ))
+                issues.append(
+                    CoverageIssue(
+                        code="uncovered_observed_field",
+                        field=name,
+                        evidence_value=item.value,
+                        message=f"Observed value is not materialized; actual={actual!r}",
+                    )
+                )
             continue
         if (
             name not in applicable_names
@@ -314,12 +332,14 @@ def assess_coverage(
         for field_name in binding.record_fields:
             target = schema[field_name]
             if item.parser_requirement == "required_output" and not target.required:
-                issues.append(CoverageIssue(
-                    code="required_output_contract_mismatch",
-                    field=field_name,
-                    evidence_value=item.value,
-                    message=f"Required observed value {name} is bound to optional field {field_name}",
-                ))
+                issues.append(
+                    CoverageIssue(
+                        code="required_output_contract_mismatch",
+                        field=field_name,
+                        evidence_value=item.value,
+                        message=f"Required observed value {name} is bound to optional field {field_name}",
+                    )
+                )
                 required_mismatch = True
         if required_mismatch:
             continue
@@ -327,41 +347,45 @@ def assess_coverage(
         if binding.relation == "decomposes":
             present_values = [value for value in actual_values if value]
             if len(present_values) != len(set(present_values)):
-                issues.append(CoverageIssue(
-                    code="binding_ambiguous_values",
-                    field=name,
-                    evidence_value=item.value,
-                    message="A decomposition cannot reuse one identical value for multiple fields",
-                ))
+                issues.append(
+                    CoverageIssue(
+                        code="binding_ambiguous_values",
+                        field=name,
+                        evidence_value=item.value,
+                        message="A decomposition cannot reuse one identical value for multiple fields",
+                    )
+                )
                 continue
-            matched = len(actual_values) > 1 and all(
-                value and value in item.value for value in actual_values
-            )
+            matched = len(actual_values) > 1 and all(value and value in item.value for value in actual_values)
         else:
             bound_value = actual_values[0]
-            matched = bool(bound_value) and (
-                bound_value == item.value
-                if binding.relation == "exact"
-                else bound_value in item.value
+            matched = (
+                bound_value is not None
+                and bound_value != ""
+                and (bound_value == item.value if binding.relation == "exact" else bound_value in item.value)
             )
         if not matched:
-            issues.append(CoverageIssue(
-                code="binding_value_mismatch",
-                field=name,
-                evidence_value=item.value,
-                message=(
-                    f"Coverage binding {binding.relation} to {binding.record_fields} "
-                    f"does not match actual values {actual_values!r}"
-                ),
-            ))
+            issues.append(
+                CoverageIssue(
+                    code="binding_value_mismatch",
+                    field=name,
+                    evidence_value=item.value,
+                    message=(
+                        f"Coverage binding {binding.relation} to {binding.record_fields} "
+                        f"does not match actual values {actual_values!r}"
+                    ),
+                )
+            )
             continue
         if any(field_name in covered for field_name in binding.record_fields):
-            issues.append(CoverageIssue(
-                code="binding_field_reused",
-                field=name,
-                evidence_value=item.value,
-                message="A record field cannot prove multiple observed values",
-            ))
+            issues.append(
+                CoverageIssue(
+                    code="binding_field_reused",
+                    field=name,
+                    evidence_value=item.value,
+                    message="A record field cannot prove multiple observed values",
+                )
+            )
             continue
         covered.update(binding.record_fields)
     return CoverageReport(
@@ -385,7 +409,7 @@ def _internal_captures(parser: ParserDefinition) -> set[str]:
 def _contract_issues(
     parser: ParserDefinition,
     record_schema: list[RecordField],
-    candidate_results: list[dict],
+    candidate_results: list[dict[str, Any]],
 ) -> list[str]:
     issues = []
     internal = _internal_captures(parser)
@@ -428,13 +452,12 @@ def evaluate_candidate(
     if coverage_bindings is not None:
         schema_names = {field.name for field in record_schema}
         coverage_bindings = [
-            binding for binding in coverage_bindings
+            binding
+            for binding in coverage_bindings
             if all(field_name in schema_names for field_name in binding.record_fields)
         ]
     if parser.kind == "pipeline":
-        evaluation = pipeline.evaluate_observations(
-            parser.stages, record_schema, observations, parser.constraints
-        )
+        evaluation = pipeline.evaluate_observations(parser.stages, record_schema, observations, parser.constraints)
     else:
         evaluation = grok.evaluate_observations(
             parser.layers,
@@ -443,7 +466,7 @@ def evaluate_candidate(
             observations,
             parser.constraints,
         )
-    quality_issues = []
+    quality_issues: list[str] = []
     for observation, result in zip(observations, evaluation["results"], strict=True):
         parser_result = execute_parser(parser, observation.raw)
         detected_spans = span_issues(parser_result, observation.raw, require_complete=parser_result.ok)
@@ -470,10 +493,7 @@ def evaluate_candidate(
             )
             coverage.issues.extend(detected)
             coverage.ok = not coverage.issues
-            quality_issues.extend(
-                f"extraction_quality:{issue.code}:{issue.field or ''}"
-                for issue in detected
-            )
+            quality_issues.extend(f"extraction_quality:{issue.code}:{issue.field or ''}" for issue in detected)
             result["coverage"] = coverage.model_dump(mode="json")
             result["ok"] = result["ok"] and coverage.ok
     issues = [*quality_issues, *_contract_issues(parser, record_schema, evaluation["results"])]
@@ -537,7 +557,7 @@ def apply_coverage_bindings(
     evidence: CandidateEvidence,
     analysis: InitialInterpretation,
     record_schema: list[RecordField],
-    constraints,
+    constraints: list[FieldConstraint],
     raw: str,
     bindings: list[CoverageBinding],
 ) -> CandidateEvidence:
@@ -549,18 +569,16 @@ def apply_coverage_bindings(
         raw,
         bindings,
     )
-    return evidence.model_copy(update={
-        "matched": (
-            evidence.parser_result.ok
-            and not evidence.validation_issues
-            and coverage.ok
-        ),
-        "coverage": coverage,
-        "issues": [
-            *evidence.validation_issues,
-            *(issue.message for issue in coverage.issues),
-        ],
-    })
+    return evidence.model_copy(
+        update={
+            "matched": (evidence.parser_result.ok and not evidence.validation_issues and coverage.ok),
+            "coverage": coverage,
+            "issues": [
+                *evidence.validation_issues,
+                *(issue.message for issue in coverage.issues),
+            ],
+        }
+    )
 
 
 def classify_change(
@@ -583,7 +601,8 @@ def classify_change(
                 return "extend_layer"
         if baseline.patterns == candidate_patterns and len(baseline.layers) == len(candidate.layers):
             changed_layers = [
-                index for index, (previous, current) in enumerate(zip(baseline.layers, candidate.layers, strict=True))
+                index
+                for index, (previous, current) in enumerate(zip(baseline.layers, candidate.layers, strict=True))
                 if previous != current
             ]
             if len(changed_layers) == 1:
@@ -594,12 +613,17 @@ def classify_change(
         return "new_variant"
     if len(baseline.stages) == len(candidate.stages):
         changed_stages = [
-            index for index, (previous, current) in enumerate(zip(baseline.stages, candidate.stages, strict=True))
+            index
+            for index, (previous, current) in enumerate(zip(baseline.stages, candidate.stages, strict=True))
             if previous != current
         ]
         if len(changed_stages) == 1:
-            previous = baseline.stages[changed_stages[0]]
-            current = candidate.stages[changed_stages[0]]
-            if previous.name == current.name and previous.source == current.source and previous.codec == current.codec:
+            previous_stage = baseline.stages[changed_stages[0]]
+            current_stage = candidate.stages[changed_stages[0]]
+            if (
+                previous_stage.name == current_stage.name
+                and previous_stage.source == current_stage.source
+                and previous_stage.codec == current_stage.codec
+            ):
                 return "extend_layer"
     return "new_variant"

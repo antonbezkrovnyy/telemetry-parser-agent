@@ -10,10 +10,13 @@
 
 ```bash
 uv sync
-uv run python -m compileall -q src
+uv run python -m compileall -q src tests
+uv run ruff check src tests
+uv run ruff format --check src tests
+uv run mypy
+uv run pytest -q --cov=src/parser_agent --cov-branch --cov-report=term-missing
 uv run parser-agent-run --help
 uv run parser-agent-stage --help
-uv run pytest -q
 docker compose up -d
 uv run parser-agent-worker
 uv run parser-agent-run '<сырая запись>'
@@ -113,12 +116,14 @@ docker compose down
 6. Для цикла исправлений проверьте, что следующий конструктор получил предыдущего кандидата и `VerificationReport`, а `repair_iteration` увеличился.
 7. После проверки остановите созданные worker/Temporal и удалите временные БД, если они не нужны пользователю.
 
-Автоматические тесты находятся в `tests/` и обязательны при изменении evaluation/workflow. Запускайте `uv run pytest -q`. Тесты Temporal используют test server и fake agent factory; внешняя LLM проверяется отдельным реальным сценарием. При изменении coverage добавляйте регрессионный сценарий, а не только unit-проверку компиляции.
+Автоматические тесты находятся в `tests/` и обязательны при изменении evaluation/workflow. Запускайте полный quality gate из раздела команд. Тесты Temporal используют test server и fake agent factory; внешняя LLM проверяется отдельным реальным сценарием. При изменении coverage добавляйте регрессионный сценарий, а не только unit-проверку компиляции.
 
 ## Стиль
 
 - Следуйте существующим именам классов, activities и контрактов.
 - Не добавляйте комментарии, повторяющие код. Документация по назначению файлов поддерживается в `README.md`.
 - Не добавляйте зависимости без подтверждённой необходимости; после изменения зависимостей выполните `uv sync` и сохраните `uv.lock`.
+- Ruff и `ruff format --check` обязаны быть зелёными. Mypy запускается со `strict=true` для `src` и `tests`, без `ignore_errors`; `py.typed` обязателен для пакета.
+- Требуется 100% line и branch coverage исходного `src/parser_agent` через `pytest-cov`. Не используйте `pragma: no cover`, исключения или снижение `fail_under` ради статуса.
 - Не меняйте основной проект `test_agent` из этого репозитория.
 - Не создавайте Git-коммиты без явной просьбы пользователя.

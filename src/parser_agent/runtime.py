@@ -1,4 +1,5 @@
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from typing import Any
 
 from parser_agent.activities import (
     AcceptanceActivity,
@@ -23,7 +24,7 @@ def build_activities(
     settings: Settings,
     model: JsonModel | None = None,
     registry: Registry | None = None,
-) -> tuple[Registry, Sequence[object]]:
+) -> tuple[Registry, Sequence[Callable[..., Any]]]:
     registry = registry or Registry(settings.database)
     language_model = model or make_model(settings)
     interpretation = InterpretationActivity(language_model, registry)
@@ -38,7 +39,7 @@ def build_activities(
     revision = RevisionActivity()
     registry_activity = RegistryActivity(registry)
     acceptance = AcceptanceActivity(registry)
-    activities = [
+    activities: list[Callable[..., Any]] = [
         interpretation.run,
         search.run,
         execution.run,

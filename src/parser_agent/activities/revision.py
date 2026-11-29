@@ -29,16 +29,16 @@ class RevisionActivity:
         verification: VerificationReport,
     ) -> RevisionPlan:
         if not verification.ok:
-            raise StageFailure(StageError(
-                stage="revision",
-                code="unverified_candidate",
-                message="A candidate cannot be saved before successful verification",
-                evidence=verification.issues,
-            ))
+            raise StageFailure(
+                StageError(
+                    stage="revision",
+                    code="unverified_candidate",
+                    message="A candidate cannot be saved before successful verification",
+                    evidence=verification.issues,
+                )
+            )
         family_id = decision.family_id or self._new_family_id(interpretation, specification)
-        evidence = list(dict.fromkeys(
-            [observation.raw, *(item.raw for item in candidate.observations)]
-        ))
+        evidence = list(dict.fromkeys([observation.raw, *(item.raw for item in candidate.observations)]))
         return RevisionPlan(
             family_id=family_id,
             revision=(decision.revision or 0) + 1,

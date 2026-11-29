@@ -4,6 +4,7 @@ import math
 import os
 import re
 import sqlite3
+from typing import Any
 
 from openai import OpenAI
 
@@ -60,11 +61,13 @@ class SemanticIndex:
                 text = f"{family_id} {family_description} {parser_description}".casefold()
                 score = self._lexical_score(terms, text)
                 if score > 0:
-                    candidates.append(CandidateReference(
-                        family_id=family_id,
-                        revision=revision,
-                        score=float(score),
-                    ))
+                    candidates.append(
+                        CandidateReference(
+                            family_id=family_id,
+                            revision=revision,
+                            score=float(score),
+                        )
+                    )
             return self._sorted_candidates(query, candidates)
         query_vector = self._encode(query)
         results = []
@@ -80,10 +83,9 @@ class SemanticIndex:
             results.append(CandidateReference(family_id=family_id, revision=revision, score=score))
         return self._sorted_candidates(query, results)
 
-    def search_grok(self, query: str) -> dict:
+    def search_grok(self, query: str) -> dict[str, Any]:
         rows = self.connection.execute(
-            "SELECT name, definition, description, positive_examples_json, negative_examples_json "
-            "FROM grok_patterns"
+            "SELECT name, definition, description, positive_examples_json, negative_examples_json FROM grok_patterns"
         ).fetchall()
         if self.configured:
             query_vector = self._encode(query)
@@ -96,9 +98,7 @@ class SemanticIndex:
                     (f"grok:{name}", os.environ["EMBED_API_MODEL"]),
                 ).fetchone()
                 score = self._dot(query_vector, json.loads(row[0]))
-                patterns.append(self._grok_result(
-                    name, definition, description, positive, negative, score
-                ))
+                patterns.append(self._grok_result(name, definition, description, positive, negative, score))
         else:
             terms = self._terms(query)
             patterns = []
@@ -108,9 +108,7 @@ class SemanticIndex:
                     f"{name} {definition} {description}".casefold(),
                 )
                 if score > 0:
-                    patterns.append(self._grok_result(
-                        name, definition, description, positive, negative, score
-                    ))
+                    patterns.append(self._grok_result(name, definition, description, positive, negative, score))
         patterns.sort(key=lambda item: item["score"], reverse=True)
         return {
             "ok": True,
@@ -123,19 +121,29 @@ class SemanticIndex:
         return f"Grok pattern: {name}\nDefinition: {definition}\nDescription: {description}"
 
     @staticmethod
-    def _grok_result(name, definition, description, positive, negative, score) -> dict:
+    def _grok_result(
+        name: str,
+        definition: str,
+        description: str,
+        positive: str,
+        negative: str,
+        score: float,
+    ) -> dict[str, Any]:
         return {
             "name": name,
             "definition": definition,
             "description": description,
             "positive_examples": json.loads(positive),
             "negative_examples": json.loads(negative),
-            "dependencies": sorted({
-                match[0] for match in re.findall(
-                    r"%\{([A-Za-z0-9_]+)(?::[A-Za-z_][A-Za-z0-9_]*)?\}",
-                    definition,
-                )
-            }),
+            "dependencies": sorted(
+                {
+                    match
+                    for match in re.findall(
+                        r"%\{([A-Za-z0-9_]+)(?::[A-Za-z_][A-Za-z0-9_]*)?\}",
+                        definition,
+                    )
+                }
+            ),
             "score": score,
         }
 
@@ -151,7 +159,7 @@ class SemanticIndex:
     def _dot(left: list[float], right: list[float]) -> float:
         if len(left) != len(right):
             raise ValueError("embedding_dimension_mismatch")
-        return sum(left_value * right_value for left_value, right_value in zip(left, right))
+        return sum(left_value * right_value for left_value, right_value in zip(left, right, strict=True))
 
     @staticmethod
     def _sorted_candidates(query: str, candidates: list[CandidateReference]) -> CandidateSet:

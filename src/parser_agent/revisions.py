@@ -2,7 +2,6 @@ import hashlib
 import json
 from typing import Any
 
-
 REVISION_CONTENT_KEYS = (
     "parser",
     "specification",

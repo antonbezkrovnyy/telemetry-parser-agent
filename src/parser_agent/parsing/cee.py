@@ -1,25 +1,31 @@
 import json
+from typing import Any
 
 from parser_agent.parsing.json_codec import parse_json
 from parser_agent.provenance import absolute_spans
 
-
 CEE_PREFIX = "@cee:"
 CEE_FLAT_KEYS = {
-    "pri", "id", "appname", "pid", "host", "time", "action", "domain", "object", "status",
+    "pri",
+    "id",
+    "appname",
+    "pid",
+    "host",
+    "time",
+    "action",
+    "domain",
+    "object",
+    "status",
 }
 
 
-def parse_cee(raw: str, params: dict | None = None) -> dict:
+def parse_cee(raw: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
     prefix_length = len(CEE_PREFIX) if raw.startswith(CEE_PREFIX) else 0
     payload = raw[prefix_length:]
     result = parse_json(payload, params)
     if not result["ok"]:
         return result
-    try:
-        document = json.loads(payload)
-    except json.JSONDecodeError as error:
-        return {"ok": False, "fields": {}, "spans": [], "residual": raw, "error": str(error)}
+    document = json.loads(payload)
     if not isinstance(document, dict):
         return {
             "ok": False,

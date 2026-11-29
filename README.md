@@ -173,16 +173,21 @@ Verification/review могут вернуть работу в analysis, specific
 - Activity logs не содержат exception payload/traceback; только тип/код ошибки.
 - Embedding search привязан к текущей модели и проверяет dimension.
 - Grok expansion ограничен до 100000 символов до компиляции.
-- CI запускает compileall и pytest для push/pull request.
+- CI запускает compileall, Ruff lint/format, строгий mypy и pytest со 100% line+branch coverage для push/pull request.
 - Phoenix на `127.0.0.1:6006` содержит полные activity/agent/LLM/tool inputs/outputs и фактические tokens. RAW является чувствительным содержимым; явные credentials маскируются. См. [docs/phoenix.md](docs/phoenix.md).
 
 ## Проверка
 
 ```bash
 uv sync
-uv run python -m compileall -q src
-uv run pytest -q
+uv run python -m compileall -q src tests
+uv run ruff check src tests
+uv run ruff format --check src tests
+uv run mypy
+uv run pytest -q --cov=src/parser_agent --cov-branch --cov-report=term-missing
 ```
+
+Mypy использует `strict=true` для исходников и тестов без `ignore_errors`; пакет содержит `py.typed`. `coverage.report.fail_under=100`, `branch=true`; снижение порога и исключение непокрытых строк запрещены. Текущий набор: **335 тестов, 100% line и 100% branch coverage**.
 
 Регрессионный набор включает реальные Temporal test-server workflows и детерминированные проверки:
 
@@ -251,6 +256,7 @@ uv run pytest -q
 | `src/parser_agent/parsing/syslog.py` | RFC3164/RFC5424 envelopes, optional app/year/PID, BOM, structured data и SD escape maps. |
 | `src/parser_agent/parsing/transforms.py` | Base64/percent decoding, UTF-8 validation и codepoint→encoded group maps. |
 | `src/parser_agent/limits.py` | Общие лимиты RAW bytes, stages, depth и output fields. |
+| `src/parser_agent/py.typed` | Маркер типизированного пакета для mypy и внешних потребителей. |
 | `tests/test_evaluation.py` | Diff, ICMP regression, optional/static fields и offsets. |
 | `tests/test_workflow.py` | Temporal false-reuse/review/evidence scenarios. |
 | `tests/test_stage_workflow.py` | Изолированные StageWorkflow, whitelist, input validation и JSON output files. |
@@ -262,5 +268,19 @@ uv run pytest -q
 | `tests/test_leef_cee.py` | LEEF tab/caret/hex delimiters и CEE Event/flat/prefix/nested JSON. |
 | `tests/test_syslog.py` | RFC3164/RFC5424 envelopes, NILVALUE/BOM, SD escapes и nested JSON/XML pipelines. |
 | `tests/test_transforms.py` | Base64/percent decoding, UTF-8, double percent и матрица 100 совместимых пар. |
+| `tests/test_activity_edges.py` | Activities, validators, specification/verification contracts и decision branches. |
+| `tests/test_evaluation_edges.py` | Coverage bindings, materialization, baseline regression и diff edges. |
+| `tests/test_indexing_edges.py` | Embedding dedup, lexical/semantic search и provider failures. |
+| `tests/test_llm_edges.py` | Model retries, semantic validation, malformed responses и trace output. |
+| `tests/test_phoenix_edges.py` | Phoenix provider lifecycle, metadata, callbacks и token fallback. |
+| `tests/test_observability_edges.py` | Activity interceptor success/error/StageFailure paths. |
+| `tests/test_cli_edges.py` | Worker, progress queries, cancellation, CLI entrypoints и output files. |
+| `tests/test_tools_edges.py` | Tools, web providers, registry wrappers, feedback и SQLite race cases. |
+| `tests/test_parsing_edges.py` | Transforms, LEEF, syslog и provenance negative cases. |
+| `tests/test_codec_edges.py` | JSON/XML malformed input, escapes, limits и attribute errors. |
+| `tests/test_grok_edges.py` | Grok compile/layers/schema/constraints и baseline edges. |
+| `tests/test_pipeline_edges.py` | Pipeline params, quoting, collisions, source errors и probes. |
+| `tests/test_workflow_edges.py` | Workflow repair, reuse, terminal и acceptance branches без внешних сервисов. |
+| `tests/test_remaining_edges.py` | Дополнительные partial branches и self-contained quality fixtures. |
 
 При изменении назначения файла обновляйте эту таблицу и соответствующие документы в `docs/`.

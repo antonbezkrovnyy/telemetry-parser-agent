@@ -8,7 +8,6 @@ from temporalio.worker import ActivityInboundInterceptor, ExecuteActivityInput, 
 from parser_agent.errors import StageFailure
 from parser_agent.phoenix import activity_trace, payload_text
 
-
 logger = logging.getLogger("parser_agent.activity")
 
 

@@ -1,27 +1,27 @@
 import argparse
 import asyncio
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import suppress
 import json
 import logging
-from pathlib import Path
-from typing import Any
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
+from pathlib import Path
+from typing import Any, TypeVar
 
 from temporalio.client import Client, WorkflowHandle
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.worker import Worker
 
 from parser_agent.config import Settings, load_settings
-from parser_agent.contracts import RawObservation, ResearchOutcome, StageRequest, StageResult
+from parser_agent.contracts import RawObservation, StageRequest, StageResult
 from parser_agent.observability import ActivityLoggingInterceptor, configure_logging
 from parser_agent.runtime import build_activities
 from parser_agent.stage_definitions import STAGES
 from parser_agent.stage_workflow import StageWorkflow
 from parser_agent.workflow import ParserAgentWorkflow
 
-
 logger = logging.getLogger("parser_agent.cli")
+ResultT = TypeVar("ResultT")
 
 
 async def connect(settings: Settings) -> Client:
@@ -56,7 +56,7 @@ async def serve(settings: Settings) -> None:
         registry.close()
 
 
-async def wait_with_progress(handle: WorkflowHandle, progress_query=None) -> Any:
+async def wait_with_progress(handle: WorkflowHandle[Any, ResultT], progress_query: Any = None) -> ResultT:
     result_task = asyncio.create_task(handle.result())
     previous_progress = None
     query_error_logged = False

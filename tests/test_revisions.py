@@ -1,8 +1,9 @@
-from concurrent.futures import ThreadPoolExecutor
 import json
 import re
 import sqlite3
 import threading
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
@@ -16,6 +17,7 @@ from parser_agent.contracts import (
     RecordField,
     RevisionPlan,
     SemanticSpecification,
+    StoredRevision,
     StructureLayer,
     VerificationReport,
 )
@@ -23,35 +25,37 @@ from parser_agent.registry import Registry
 
 
 def make_plan(
-    evidence,
-    revision=1,
-    family_id="family",
-    parser_body="[A-Za-z]+",
-    verification=None,
-    pattern_name="WORD",
-):
+    evidence: list[str],
+    revision: int = 1,
+    family_id: str = "family",
+    parser_body: str = "[A-Za-z]+",
+    verification: VerificationReport | None = None,
+    pattern_name: str = "WORD",
+) -> RevisionPlan:
     parser = ParserDefinition(
-        patterns=[GrokPattern(
-            name=pattern_name,
-            definition=parser_body,
-            description="Word",
-            positive_examples=["event"],
-            negative_examples=["123"],
-        )],
+        patterns=[
+            GrokPattern(
+                name=pattern_name,
+                definition=parser_body,
+                description="Word",
+                positive_examples=["event"],
+                negative_examples=["123"],
+            )
+        ],
         layers=[GrokLayer(name="event", source="raw", pattern=f"%{{{pattern_name}:msg_id}}")],
     )
     specification = SemanticSpecification(
         essence="Word event",
-        structure=[StructureLayer(
-            path="$.msg_id", format="word", role="value", confidence="observed"
-        )],
-        record_schema=[RecordField(
-            name="msg_id",
-            category="dynamic",
-            type="string",
-            required=True,
-            source="$.msg_id",
-        )],
+        structure=[StructureLayer(path="$.msg_id", format="word", role="value", confidence="observed")],
+        record_schema=[
+            RecordField(
+                name="msg_id",
+                category="dynamic",
+                type="string",
+                required=True,
+                source="$.msg_id",
+            )
+        ],
     )
     return RevisionPlan(
         family_id=family_id,
@@ -80,23 +84,26 @@ def make_plan(
     )
 
 
-def test_revision_id_is_canonical_and_independent_of_evidence_and_verification():
+def test_revision_id_is_canonical_and_independent_of_evidence_and_verification() -> None:
     first = make_plan(["raw-1"])
     second = make_plan(
         ["raw-2"],
         verification=VerificationReport(ok=False, issues=["different-run"]),
     )
     assert first.revision_id == second.revision_id
+    assert first.revision_id is not None
     assert len(first.revision_id) == 64
     assert first.revision_id != make_plan(["raw-1"], parser_body="[A-Z]+").revision_id
     with pytest.raises(ValidationError, match="revision_id_content_mismatch"):
-        RevisionPlan.model_validate({
-            **make_plan(["raw-1"]).model_dump(mode="json"),
-            "revision_id": "0" * 64,
-        })
+        RevisionPlan.model_validate(
+            {
+                **make_plan(["raw-1"]).model_dump(mode="json"),
+                "revision_id": "0" * 64,
+            }
+        )
 
 
-def test_same_content_is_deduplicated_and_evidence_is_merged(tmp_path, monkeypatch):
+def test_same_content_is_deduplicated_and_evidence_is_merged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ("EMBED_API_MODEL", "EMBED_API_BASE_URL", "EMBED_API_KEY"):
         monkeypatch.delenv(name, raising=False)
     registry = Registry(tmp_path / "registry.db")
@@ -107,7 +114,9 @@ def test_same_content_is_deduplicated_and_evidence_is_merged(tmp_path, monkeypat
     assert second.revision == 1
     assert second.revision_id == first.revision_id
     assert second.content["evidence"] == ["raw-1", "raw-2"]
-    assert registry.get_by_revision_id(first.revision_id)["revision"] == 1
+    stored = registry.get_by_revision_id(first.revision_id)
+    assert stored is not None
+    assert stored["revision"] == 1
     assert registry.connection.execute("SELECT COUNT(*) FROM parser_families").fetchone()[0] == 1
     with pytest.raises(ValueError, match="revision_id_family_mismatch"):
         registry.save_revision(make_plan(["other"], family_id="other-family"))
@@ -116,7 +125,7 @@ def test_same_content_is_deduplicated_and_evidence_is_merged(tmp_path, monkeypat
     registry.close()
 
 
-def test_concurrent_identical_plans_create_only_one_revision(tmp_path, monkeypatch):
+def test_concurrent_identical_plans_create_only_one_revision(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ("EMBED_API_MODEL", "EMBED_API_BASE_URL", "EMBED_API_KEY"):
         monkeypatch.delenv(name, raising=False)
     path = tmp_path / "registry.db"
@@ -124,7 +133,7 @@ def test_concurrent_identical_plans_create_only_one_revision(tmp_path, monkeypat
     second = Registry(path)
     barrier = threading.Barrier(2)
 
-    def save(registry, raw):
+    def save(registry: Registry, raw: str) -> StoredRevision:
         barrier.wait()
         return registry.save_revision(make_plan([raw]))
 
@@ -143,7 +152,7 @@ def test_concurrent_identical_plans_create_only_one_revision(tmp_path, monkeypat
     second.close()
 
 
-def test_legacy_revision_gets_computed_id_without_backfill(tmp_path, monkeypatch):
+def test_legacy_revision_gets_computed_id_without_backfill(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ("EMBED_API_MODEL", "EMBED_API_BASE_URL", "EMBED_API_KEY"):
         monkeypatch.delenv(name, raising=False)
     path = tmp_path / "legacy.db"
@@ -170,23 +179,41 @@ def test_legacy_revision_gets_computed_id_without_backfill(tmp_path, monkeypatch
         "INSERT INTO parser_families(family_id, revision, parser_json, specification_json, "
         "record_schema_json, evidence_json, family_description_json, parser_description_json, "
         "verification_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        ("family", 1, *(json.dumps(content[key]) for key in (
-            "parser", "specification", "record_schema", "evidence",
-            "family_description", "parser_description", "verification",
-        ))),
+        (
+            "family",
+            1,
+            *(
+                json.dumps(content[key])
+                for key in (
+                    "parser",
+                    "specification",
+                    "record_schema",
+                    "evidence",
+                    "family_description",
+                    "parser_description",
+                    "verification",
+                )
+            ),
+        ),
     )
     connection.commit()
     connection.close()
     registry = Registry(path)
     record = registry.get("family", 1)
+    assert record is not None
     assert record["revision_id"] == plan.revision_id
-    assert registry.connection.execute(
-        "SELECT revision_id FROM parser_families WHERE family_id='family' AND revision=1"
-    ).fetchone()[0] is None
+    assert (
+        registry.connection.execute(
+            "SELECT revision_id FROM parser_families WHERE family_id='family' AND revision=1"
+        ).fetchone()[0]
+        is None
+    )
     registry.close()
 
 
-def test_cross_family_match_is_rejected_but_variant_and_disjoint_family_are_allowed(tmp_path, monkeypatch):
+def test_cross_family_match_is_rejected_but_variant_and_disjoint_family_are_allowed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     for name in ("EMBED_API_MODEL", "EMBED_API_BASE_URL", "EMBED_API_KEY"):
         monkeypatch.delenv(name, raising=False)
     registry = Registry(tmp_path / "registry.db")
@@ -194,18 +221,20 @@ def test_cross_family_match_is_rejected_but_variant_and_disjoint_family_are_allo
     with pytest.raises(ValueError, match="cross_family_match:letters@1:"):
         registry.save_revision(make_plan(["event"], family_id="words", parser_body="[A-Za-z]+"))
     assert registry.connection.execute("SELECT COUNT(*) FROM parser_families").fetchone()[0] == 1
-    variant = registry.save_revision(make_plan(
-        ["event"], revision=2, family_id="letters", parser_body="[A-Za-z]+", pattern_name="WORD_MIXED"
-    ))
+    variant = registry.save_revision(
+        make_plan(["event"], revision=2, family_id="letters", parser_body="[A-Za-z]+", pattern_name="WORD_MIXED")
+    )
     assert variant.status == "saved"
-    disjoint = registry.save_revision(make_plan(
-        ["123"], family_id="digits", parser_body="[0-9]+", pattern_name="DIGITS"
-    ))
+    disjoint = registry.save_revision(
+        make_plan(["123"], family_id="digits", parser_body="[0-9]+", pattern_name="DIGITS")
+    )
     assert disjoint.status == "saved"
     registry.close()
 
 
-def test_representative_cross_family_check_includes_late_evidence(tmp_path, monkeypatch):
+def test_representative_cross_family_check_includes_late_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     for name in ("EMBED_API_MODEL", "EMBED_API_BASE_URL", "EMBED_API_KEY"):
         monkeypatch.delenv(name, raising=False)
     registry = Registry(tmp_path / "registry.db")
@@ -216,15 +245,17 @@ def test_representative_cross_family_check_includes_late_evidence(tmp_path, monk
     assert len(registry.representative_evidence("source", 1)) == 3
     assert registry.representative_evidence("source", 1)[-1] == ordered[-1]
     with pytest.raises(ValueError, match="cross_family_match:source@1:"):
-        registry.save_revision(make_plan(
-            [ordered[-1]],
-            family_id="candidate",
-            parser_body=re.escape(ordered[-1]),
-        ))
+        registry.save_revision(
+            make_plan(
+                [ordered[-1]],
+                family_id="candidate",
+                parser_body=re.escape(ordered[-1]),
+            )
+        )
     registry.close()
 
 
-def test_concurrent_different_families_cannot_both_cross_match(tmp_path, monkeypatch):
+def test_concurrent_different_families_cannot_both_cross_match(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ("EMBED_API_MODEL", "EMBED_API_BASE_URL", "EMBED_API_KEY"):
         monkeypatch.delenv(name, raising=False)
     path = tmp_path / "registry.db"
@@ -232,12 +263,10 @@ def test_concurrent_different_families_cannot_both_cross_match(tmp_path, monkeyp
     second = Registry(path)
     barrier = threading.Barrier(2)
 
-    def save(registry, family_id, parser_body):
+    def save(registry: Registry, family_id: str, parser_body: str) -> str:
         barrier.wait()
         try:
-            return registry.save_revision(make_plan(
-                ["EVENT"], family_id=family_id, parser_body=parser_body
-            )).status
+            return registry.save_revision(make_plan(["EVENT"], family_id=family_id, parser_body=parser_body)).status
         except ValueError as error:
             return str(error)
 

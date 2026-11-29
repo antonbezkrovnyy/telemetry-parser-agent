@@ -22,7 +22,6 @@ from parser_agent.contracts import (
     VerificationReport,
 )
 
-
 _MISSING = object()
 
 
@@ -45,8 +44,7 @@ class StageDefinition:
         if unknown:
             raise ValueError(f"Unknown stage arguments: {unknown}")
         missing = [
-            argument.name for argument in self.arguments
-            if argument.default is _MISSING and argument.name not in values
+            argument.name for argument in self.arguments if argument.default is _MISSING and argument.name not in values
         ]
         if missing:
             raise ValueError(f"Missing stage arguments: {missing}")
@@ -64,100 +62,148 @@ def argument(name: str, value_type: Any, optional: bool = False) -> ArgumentDefi
 STAGES = {
     definition.name: definition
     for definition in [
-        StageDefinition("interpretation.run", (
-            argument("observation", RawObservation),
-            argument("previous_analysis", InitialInterpretation | None, True),
-            argument("review", ReviewReport | None, True),
-        ), InitialInterpretation),
-        StageDefinition("search.run", (
-            argument("observation", RawObservation),
-            argument("interpretation", InitialInterpretation),
-        ), CandidateSet),
-        StageDefinition("execution.run", (
-            argument("observation", RawObservation),
-            argument("interpretation", InitialInterpretation),
-            argument("candidates", CandidateSet),
-        ), list[CandidateEvidence]),
-        StageDefinition("coverage.bind", (
-            argument("observation", RawObservation),
-            argument("interpretation", InitialInterpretation),
-            argument("evidence", CandidateEvidence),
-        ), CandidateEvidence),
-        StageDefinition("decision.run", (
-            argument("observation", RawObservation),
-            argument("interpretation", InitialInterpretation),
-            argument("evidence", list[CandidateEvidence]),
-        ), ResearchDecision),
-        StageDefinition("decision.from_reuse_review", (
-            argument("request", ReviewRequest),
-            argument("review", ReviewReport),
-        ), ResearchDecision),
-        StageDefinition("decision.classify", (
-            argument("decision", ResearchDecision),
-            argument("candidate", ParserCandidate),
-            argument("specification", SemanticSpecification),
-            argument("baseline", ParserBaseline | None, True),
-        ), ResearchDecision),
-        StageDefinition("specification.run", (
-            argument("observation", RawObservation),
-            argument("interpretation", InitialInterpretation),
-            argument("decision", ResearchDecision),
-            argument("previous_specification", SemanticSpecification | None, True),
-            argument("review", ReviewReport | None, True),
-        ), SemanticSpecification),
-        StageDefinition("construction.run", (
-            argument("observation", RawObservation),
-            argument("analysis", InitialInterpretation),
-            argument("specification", SemanticSpecification),
-            argument("decision", ResearchDecision),
-            argument("baseline", ParserBaseline | None, True),
-            argument("previous_candidate", ParserCandidate | None, True),
-            argument("previous_verification", VerificationReport | None, True),
-            argument("review", ReviewReport | None, True),
-        ), ParserCandidate),
-        StageDefinition("verification.run", (
-            argument("observation", RawObservation),
-            argument("analysis", InitialInterpretation),
-            argument("candidate", ParserCandidate),
-            argument("specification", SemanticSpecification),
-            argument("baseline", ParserBaseline | None, True),
-            argument("coverage", CoverageReport | None, True),
-        ), VerificationReport),
-        StageDefinition("verification.reuse", (
-            argument("observation", RawObservation),
-            argument("analysis", InitialInterpretation),
-            argument("reference", CandidateReference),
-            argument("coverage", CoverageReport | None, True),
-        ), ReviewRequest),
-        StageDefinition("review.run", (
-            argument("request", ReviewRequest),
-        ), ReviewReport),
-        StageDefinition("revision.run", (
-            argument("observation", RawObservation),
-            argument("interpretation", InitialInterpretation),
-            argument("decision", ResearchDecision),
-            argument("specification", SemanticSpecification),
-            argument("candidate", ParserCandidate),
-            argument("verification", VerificationReport),
-        ), RevisionPlan),
-        StageDefinition("registry.baseline", (
-            argument("reference", CandidateReference),
-        ), ParserBaseline),
-        StageDefinition("registry.save", (
-            argument("plan", RevisionPlan),
-        ), StoredRevision),
-        StageDefinition("acceptance.reuse", (
-            argument("reference", CandidateReference),
-            argument("request", ReviewRequest),
-        ), ResearchOutcome),
-        StageDefinition("acceptance.create", (
-            argument("stored", StoredRevision),
-        ), ResearchOutcome),
-        StageDefinition("acceptance.unknown", (
-            argument("observation", RawObservation),
-            argument("interpretation", InitialInterpretation),
-            argument("decision", ResearchDecision),
-        ), ResearchOutcome),
+        StageDefinition(
+            "interpretation.run",
+            (
+                argument("observation", RawObservation),
+                argument("previous_analysis", InitialInterpretation | None, True),
+                argument("review", ReviewReport | None, True),
+            ),
+            InitialInterpretation,
+        ),
+        StageDefinition(
+            "search.run",
+            (
+                argument("observation", RawObservation),
+                argument("interpretation", InitialInterpretation),
+            ),
+            CandidateSet,
+        ),
+        StageDefinition(
+            "execution.run",
+            (
+                argument("observation", RawObservation),
+                argument("interpretation", InitialInterpretation),
+                argument("candidates", CandidateSet),
+            ),
+            list[CandidateEvidence],
+        ),
+        StageDefinition(
+            "coverage.bind",
+            (
+                argument("observation", RawObservation),
+                argument("interpretation", InitialInterpretation),
+                argument("evidence", CandidateEvidence),
+            ),
+            CandidateEvidence,
+        ),
+        StageDefinition(
+            "decision.run",
+            (
+                argument("observation", RawObservation),
+                argument("interpretation", InitialInterpretation),
+                argument("evidence", list[CandidateEvidence]),
+            ),
+            ResearchDecision,
+        ),
+        StageDefinition(
+            "decision.from_reuse_review",
+            (
+                argument("request", ReviewRequest),
+                argument("review", ReviewReport),
+            ),
+            ResearchDecision,
+        ),
+        StageDefinition(
+            "decision.classify",
+            (
+                argument("decision", ResearchDecision),
+                argument("candidate", ParserCandidate),
+                argument("specification", SemanticSpecification),
+                argument("baseline", ParserBaseline | None, True),
+            ),
+            ResearchDecision,
+        ),
+        StageDefinition(
+            "specification.run",
+            (
+                argument("observation", RawObservation),
+                argument("interpretation", InitialInterpretation),
+                argument("decision", ResearchDecision),
+                argument("previous_specification", SemanticSpecification | None, True),
+                argument("review", ReviewReport | None, True),
+            ),
+            SemanticSpecification,
+        ),
+        StageDefinition(
+            "construction.run",
+            (
+                argument("observation", RawObservation),
+                argument("analysis", InitialInterpretation),
+                argument("specification", SemanticSpecification),
+                argument("decision", ResearchDecision),
+                argument("baseline", ParserBaseline | None, True),
+                argument("previous_candidate", ParserCandidate | None, True),
+                argument("previous_verification", VerificationReport | None, True),
+                argument("review", ReviewReport | None, True),
+            ),
+            ParserCandidate,
+        ),
+        StageDefinition(
+            "verification.run",
+            (
+                argument("observation", RawObservation),
+                argument("analysis", InitialInterpretation),
+                argument("candidate", ParserCandidate),
+                argument("specification", SemanticSpecification),
+                argument("baseline", ParserBaseline | None, True),
+                argument("coverage", CoverageReport | None, True),
+            ),
+            VerificationReport,
+        ),
+        StageDefinition(
+            "verification.reuse",
+            (
+                argument("observation", RawObservation),
+                argument("analysis", InitialInterpretation),
+                argument("reference", CandidateReference),
+                argument("coverage", CoverageReport | None, True),
+            ),
+            ReviewRequest,
+        ),
+        StageDefinition("review.run", (argument("request", ReviewRequest),), ReviewReport),
+        StageDefinition(
+            "revision.run",
+            (
+                argument("observation", RawObservation),
+                argument("interpretation", InitialInterpretation),
+                argument("decision", ResearchDecision),
+                argument("specification", SemanticSpecification),
+                argument("candidate", ParserCandidate),
+                argument("verification", VerificationReport),
+            ),
+            RevisionPlan,
+        ),
+        StageDefinition("registry.baseline", (argument("reference", CandidateReference),), ParserBaseline),
+        StageDefinition("registry.save", (argument("plan", RevisionPlan),), StoredRevision),
+        StageDefinition(
+            "acceptance.reuse",
+            (
+                argument("reference", CandidateReference),
+                argument("request", ReviewRequest),
+            ),
+            ResearchOutcome,
+        ),
+        StageDefinition("acceptance.create", (argument("stored", StoredRevision),), ResearchOutcome),
+        StageDefinition(
+            "acceptance.unknown",
+            (
+                argument("observation", RawObservation),
+                argument("interpretation", InitialInterpretation),
+                argument("decision", ResearchDecision),
+            ),
+            ResearchOutcome,
+        ),
     ]
 }
 
@@ -173,8 +219,5 @@ def serialize_result(result: Any) -> Any:
     if isinstance(result, BaseModel):
         return result.model_dump(mode="json")
     if isinstance(result, list):
-        return [
-            item.model_dump(mode="json") if isinstance(item, BaseModel) else item
-            for item in result
-        ]
+        return [item.model_dump(mode="json") if isinstance(item, BaseModel) else item for item in result]
     return result

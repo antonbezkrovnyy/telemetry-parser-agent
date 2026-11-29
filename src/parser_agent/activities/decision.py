@@ -13,8 +13,8 @@ from parser_agent.contracts import (
     SemanticSpecification,
     StageError,
 )
-from parser_agent.evaluation import classify_change
 from parser_agent.errors import StageFailure
+from parser_agent.evaluation import classify_change
 
 
 class DecisionActivity:
@@ -101,11 +101,13 @@ class DecisionActivity:
         review: ReviewReport,
     ) -> ResearchDecision:
         if not request.decision.family_id or request.decision.revision is None:
-            raise StageFailure(StageError(
-                stage="decision",
-                code="invalid_reuse_decision",
-                message="Reuse review conversion requires family_id and revision",
-            ))
+            raise StageFailure(
+                StageError(
+                    stage="decision",
+                    code="invalid_reuse_decision",
+                    message="Reuse review conversion requires family_id and revision",
+                )
+            )
         reference = CandidateReference(
             family_id=request.decision.family_id,
             revision=request.decision.revision,
@@ -127,7 +129,9 @@ class DecisionActivity:
         baseline: ParserBaseline | None,
     ) -> ResearchDecision:
         kind = classify_change(candidate.parser, specification.record_schema, baseline)
-        return decision.model_copy(update={
-            "kind": kind,
-            "reason": f"Change classified from the verified baseline diff: {kind}",
-        })
+        return decision.model_copy(
+            update={
+                "kind": kind,
+                "reason": f"Change classified from the verified baseline diff: {kind}",
+            }
+        )

@@ -231,7 +231,18 @@ Phoenix UI доступен на `127.0.0.1:6006`, OTLP export использу�
 
 ## CI
 
-`.github/workflows/test.yml` запускает `uv sync`, compileall и `uv run pytest -q` на Ubuntu с Python 3.12 для push и pull request. Ruff/mypy пока не подключены.
+`.github/workflows/test.yml` запускает на Ubuntu с Python 3.12 для push и pull request: `uv sync`, compileall для `src tests`, `ruff check`, `ruff format --check`, строгий `mypy` и `pytest` с line+branch coverage. Локально используйте те же команды:
+
+```bash
+uv sync
+uv run python -m compileall -q src tests
+uv run ruff check src tests
+uv run ruff format --check src tests
+uv run mypy
+uv run pytest -q --cov=src/parser_agent --cov-branch --cov-report=term-missing
+```
+
+Mypy настроен со `strict=true` для исходников и тестов, без `ignore_errors`; пакет содержит `py.typed`. `coverage.report.fail_under=100`, `branch=true`; снижение порога и исключение непокрытых строк не допускаются. Текущий набор: 335 тестов, 100% line и branch coverage.
 
 ## Текущие эксплуатационные ограничения
 

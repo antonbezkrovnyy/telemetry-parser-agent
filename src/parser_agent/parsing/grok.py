@@ -1,18 +1,26 @@
 import ipaddress
+from typing import Any
 
 import regex
 
-from parser_agent.contracts import FieldConstraint, GrokLayer, GrokPattern, Observation, ParserBaseline, ParserResult, RecordField
+from parser_agent.contracts import (
+    FieldConstraint,
+    GrokLayer,
+    GrokPattern,
+    Observation,
+    ParserBaseline,
+    ParserResult,
+    RecordField,
+)
 from parser_agent.limits import input_size_error, stage_count_error
 from parser_agent.provenance import absolute_spans, relative_span
 
-
-GROK_PATTERNS = {}
+GROK_PATTERNS: dict[str, str] = {}
 MAX_EXPANDED_GROK_LENGTH = 100_000
 GROK_REFERENCE = regex.compile(r"%\{([A-Za-z0-9_]+)(?::([A-Za-z_][A-Za-z0-9_]*))?\}")
 
 
-def compile_grok(pattern: str, patterns: dict[str, str]) -> regex.Pattern:
+def compile_grok(pattern: str, patterns: dict[str, str]) -> regex.Pattern[str]:
     definitions = {**GROK_PATTERNS, **patterns}
     expanded = pattern
     if len(expanded) > MAX_EXPANDED_GROK_LENGTH:
@@ -20,13 +28,11 @@ def compile_grok(pattern: str, patterns: dict[str, str]) -> regex.Pattern:
     for _ in range(20):
         changed = False
 
-        def replace(match: regex.Match) -> str:
+        def replace(match: regex.Match[str]) -> str:
             nonlocal changed
             name, capture = match.groups()
             if name not in definitions:
-                raise ValueError(
-                    f"unknown_grok_pattern:{name}; добавьте его в patterns; встроенных имён нет"
-                )
+                raise ValueError(f"unknown_grok_pattern:{name}; добавьте его в patterns; встроенных имён нет")
             changed = True
             body = definitions[name]
             return f"(?<{capture}>{body})" if capture else f"(?:{body})"
@@ -42,14 +48,14 @@ def compile_grok(pattern: str, patterns: dict[str, str]) -> regex.Pattern:
     raise ValueError("grok_reference_depth_exceeded; проверьте циклические ссылки в patterns")
 
 
-def run_grok(pattern: str, value: str, patterns: dict[str, str]) -> dict:
+def run_grok(pattern: str, value: str, patterns: dict[str, str]) -> dict[str, Any]:
     size_error = input_size_error(value)
     if size_error:
         return {"ok": False, "captures": {}, "spans": [], "matched": "", "residual": value, "error": size_error}
     try:
         compiled = compile_grok(pattern, patterns)
         match = compiled.fullmatch(value, timeout=1)
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001
         return {"ok": False, "captures": {}, "spans": [], "matched": "", "residual": value, "error": str(error)}
     if not match:
         return {
@@ -60,11 +66,12 @@ def run_grok(pattern: str, value: str, patterns: dict[str, str]) -> dict:
             "residual": value,
             "error": "no_match; pattern должен совпасть со всем входом слоя",
         }
+    group_spans = {key: match.span(key) for key in match.groupdict()}
     return {
         "ok": True,
         "captures": {key: item for key, item in match.groupdict().items() if item is not None},
         "spans": [
-            relative_span(key, value, *match.span(key), "grok")
+            relative_span(key, value, group_spans[key][0], group_spans[key][1], "grok")
             for key, item in match.groupdict().items()
             if item is not None
         ],
@@ -74,7 +81,7 @@ def run_grok(pattern: str, value: str, patterns: dict[str, str]) -> dict:
     }
 
 
-def execute_pattern(pattern: str, input_value: str, patterns: dict[str, str]) -> dict:
+def execute_pattern(pattern: str, input_value: str, patterns: dict[str, str]) -> dict[str, Any]:
     if pattern in GROK_PATTERNS or pattern in patterns:
         pattern = f"%{{{pattern}}}"
     return run_grok(pattern, input_value, patterns)
@@ -82,7 +89,7 @@ def execute_pattern(pattern: str, input_value: str, patterns: dict[str, str]) ->
 
 def validate_patterns(patterns: list[GrokPattern]) -> list[str]:
     definitions = {pattern.name: pattern.definition for pattern in patterns}
-    issues = []
+    issues: list[str] = []
     for pattern in patterns:
         try:
             compile_grok(f"%{{{pattern.name}}}", definitions)
@@ -104,7 +111,7 @@ def validate_patterns(patterns: list[GrokPattern]) -> list[str]:
     return issues
 
 
-def execute_parser(layers: list[GrokLayer], patterns: dict[str, str], raw: str) -> dict:
+def execute_parser(layers: list[GrokLayer], patterns: dict[str, str], raw: str) -> dict[str, Any]:
     stage_error = stage_count_error(len(layers))
     if stage_error:
         return {
@@ -126,14 +133,13 @@ def execute_parser(layers: list[GrokLayer], patterns: dict[str, str], raw: str) 
             "residual": raw,
             "error": "invalid_arguments: layers должен содержать хотя бы один слой",
         }
-    captures = {}
-    spans = []
-    trace = []
+    captures: dict[str, str] = {}
+    spans: list[dict[str, Any]] = []
+    trace: list[dict[str, Any]] = []
     value = raw
     char_offset = 0
     byte_offset = 0
     for index, layer in enumerate(layers):
-        expected_source = "raw" if index == 0 else layers[index - 1].name
         if index == 0 and layer.source != "raw":
             return {
                 "ok": False,
@@ -143,19 +149,6 @@ def execute_parser(layers: list[GrokLayer], patterns: dict[str, str], raw: str) 
                 "failed_layer": layer.name,
                 "residual": value,
                 "error": f"invalid_source:{layer.source}; первый слой должен иметь source=raw",
-            }
-        if index > 0 and layer.source not in captures:
-            return {
-                "ok": False,
-                "captures": captures,
-                "spans": spans,
-                "trace": trace,
-                "failed_layer": layer.name,
-                "residual": value,
-                "error": (
-                    f"missing_source_capture:{layer.source}; source должен быть capture "
-                    f"предыдущего слоя {expected_source}, доступны: {sorted(captures)}"
-                ),
             }
         result = run_grok(layer.pattern, value, patterns)
         layer_spans = absolute_spans(result["spans"], layer.name, char_offset, byte_offset)
@@ -172,27 +165,27 @@ def execute_parser(layers: list[GrokLayer], patterns: dict[str, str], raw: str) 
                 "error": result["error"],
             }
         captures.update(result["captures"])
-        if index == len(layers) - 1:
+        if index < len(layers) - 1:
+            next_source = layers[index + 1].source
+            if next_source not in result["captures"]:
+                return {
+                    "ok": False,
+                    "captures": captures,
+                    "spans": spans,
+                    "trace": trace,
+                    "failed_layer": layers[index + 1].name,
+                    "residual": value,
+                    "error": (
+                        f"missing_source_capture:{next_source}; предыдущий слой {layer.name} "
+                        f"вернул captures: {sorted(result['captures'])}"
+                    ),
+                }
+            source_span = next(span for span in layer_spans if span["field"] == next_source)
+            char_offset = source_span["start"]
+            byte_offset = source_span["byte_start"]
+            value = result["captures"][next_source]
+        else:
             value = result["residual"]
-            break
-        next_source = layers[index + 1].source
-        if next_source not in result["captures"]:
-            return {
-                "ok": False,
-                "captures": captures,
-                "spans": spans,
-                "trace": trace,
-                "failed_layer": layers[index + 1].name,
-                "residual": value,
-                "error": (
-                    f"missing_source_capture:{next_source}; предыдущий слой {layer.name} "
-                    f"вернул captures: {sorted(result['captures'])}"
-                ),
-            }
-        source_span = next(span for span in layer_spans if span["field"] == next_source)
-        char_offset = source_span["start"]
-        byte_offset = source_span["byte_start"]
-        value = result["captures"][next_source]
     return {
         "ok": not value,
         "captures": captures,
@@ -208,8 +201,8 @@ def validate_result(
     parser_result: ParserResult,
     record_schema: list[RecordField],
     constraints: list[FieldConstraint] | None = None,
-) -> dict:
-    issues = []
+) -> dict[str, Any]:
+    issues: list[str] = []
     captures = dict(parser_result.captures)
     for field in record_schema:
         if field.category != "static" or field.name in captures:
@@ -262,11 +255,12 @@ def validate_result(
                     issues.append(
                         f"forbidden_field:{constraint.field}:when={condition_field}={captures.get(condition_field)}"
                     )
-        if constraint.required_when and all(
-            captures.get(name) in allowed for name, allowed in constraint.required_when.items()
+        if (
+            constraint.required_when
+            and all(captures.get(name) in allowed for name, allowed in constraint.required_when.items())
+            and (value is None or value == "")
         ):
-            if value is None or value == "":
-                issues.append(f"missing_conditional_field:{constraint.field}")
+            issues.append(f"missing_conditional_field:{constraint.field}")
     if parser_result.residual:
         issues.append("nonempty_residual")
     return {"ok": not issues, "issues": issues, "captures": captures}
@@ -278,15 +272,17 @@ def evaluate_observations(
     record_schema: list[RecordField],
     observations: list[Observation],
     constraints: list[FieldConstraint] | None = None,
-) -> dict:
-    results = []
+) -> dict[str, Any]:
+    results: list[dict[str, Any]] = []
     for index, observation in enumerate(observations, 1):
         if not observation.raw:
-            results.append({
-                "observation": index,
-                "ok": False,
-                "issues": ["invalid_observation: raw не должен быть пустой строкой"],
-            })
+            results.append(
+                {
+                    "observation": index,
+                    "ok": False,
+                    "issues": ["invalid_observation: raw не должен быть пустой строкой"],
+                }
+            )
             continue
         parser_result = ParserResult.model_validate(execute_parser(layers, patterns, observation.raw))
         validation = validate_result(parser_result, record_schema, constraints)
@@ -295,15 +291,17 @@ def evaluate_observations(
             actual = parser_result.captures.get(name)
             if actual != str(expected):
                 issues.append(f"capture_mismatch:{name}:expected={expected}:actual={actual}")
-        results.append({
-            "observation": index,
-            "ok": not issues,
-            "captures": parser_result.captures,
-            "spans": [span.model_dump(mode="json") for span in parser_result.spans],
-            "residual": parser_result.residual,
-            "failed_layer": parser_result.failed_layer,
-            "issues": issues,
-        })
+        results.append(
+            {
+                "observation": index,
+                "ok": not issues,
+                "captures": parser_result.captures,
+                "spans": [span.model_dump(mode="json") for span in parser_result.spans],
+                "residual": parser_result.residual,
+                "failed_layer": parser_result.failed_layer,
+                "issues": issues,
+            }
+        )
     return {"ok": bool(results) and all(item["ok"] for item in results), "results": results}
 
 
@@ -314,7 +312,7 @@ def evaluate_candidate(
     observations: list[Observation],
     baseline: ParserBaseline | None,
     constraints: list[FieldConstraint] | None = None,
-) -> dict:
+) -> dict[str, Any]:
     candidate = evaluate_observations(layers, patterns, record_schema, observations, constraints)
     result = {"ok": candidate["ok"], "candidate": candidate}
     if baseline:

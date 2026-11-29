@@ -1,4 +1,5 @@
 from datetime import timedelta
+from typing import Any, TypeVar, cast
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
@@ -8,6 +9,7 @@ from parser_agent.contracts import (
     CandidateReference,
     CandidateSet,
     CoverageReport,
+    DecisionKind,
     InitialInterpretation,
     ParserBaseline,
     ParserCandidate,
@@ -26,13 +28,15 @@ from parser_agent.contracts import (
 )
 from parser_agent.errors import StageFailure
 
+ResultT = TypeVar("ResultT")
+
 
 @workflow.defn(failure_exception_types=[StageFailure])
 class ParserAgentWorkflow:
     def __init__(self) -> None:
         self._current_stage = "queued"
         self._completed_stages: list[str] = []
-        self._decision = None
+        self._decision: DecisionKind | None = None
         self._repair_iteration = 0
         self._model_iterations = 0
 
@@ -47,9 +51,7 @@ class ParserAgentWorkflow:
 
     @workflow.run
     async def run(self, observation: RawObservation) -> ResearchOutcome:
-        analysis = await self._model_execute(
-            "interpretation.run", [observation, None, None], InitialInterpretation
-        )
+        analysis = await self._model_execute("interpretation.run", [observation, None, None], InitialInterpretation)
         _, evidence, decision = await self._evaluate_candidates(observation, analysis)
         coverage = self._coverage_for_decision(evidence, decision)
         self._decision = decision.kind
@@ -58,19 +60,17 @@ class ParserAgentWorkflow:
             return await self._accept_unknown(observation, analysis, decision)
 
         baseline = await self._load_baseline(decision)
-        specification = None
-        candidate = None
-        verification = None
-        review = None
+        specification: SemanticSpecification | None = None
+        candidate: ParserCandidate | None = None
+        verification: VerificationReport | None = None
+        review: ReviewReport | None = None
         align_specification = False
 
         if decision.kind == "reuse":
             request, review = await self._review_reuse(observation, analysis, decision, evidence)
             if review.accepted:
                 return await self._accept_reuse(decision, request)
-            decision = await self._execute(
-                "decision.from_reuse_review", [request, review], ResearchDecision
-            )
+            decision = await self._execute("decision.from_reuse_review", [request, review], ResearchDecision)
             self._decision = decision.kind
             coverage = self._coverage_for_decision(evidence, decision)
             baseline = await self._load_baseline(decision)
@@ -81,9 +81,7 @@ class ParserAgentWorkflow:
 
         for repair_iteration in range(1, 4):
             self._repair_iteration = repair_iteration
-            if review and any(
-                issue.area in {"analysis", "candidate_selection"} for issue in review.issues
-            ):
+            if review and any(issue.area in {"analysis", "candidate_selection"} for issue in review.issues):
                 analysis = await self._model_execute(
                     "interpretation.run", [observation, analysis, review], InitialInterpretation
                 )
@@ -97,9 +95,7 @@ class ParserAgentWorkflow:
                     request, review = await self._review_reuse(observation, analysis, decision, evidence)
                     if review.accepted:
                         return await self._accept_reuse(decision, request)
-                    decision = await self._execute(
-                        "decision.from_reuse_review", [request, review], ResearchDecision
-                    )
+                    decision = await self._execute("decision.from_reuse_review", [request, review], ResearchDecision)
                     self._decision = decision.kind
                     coverage = self._coverage_for_decision(evidence, decision)
                     baseline = await self._load_baseline(decision)
@@ -112,8 +108,10 @@ class ParserAgentWorkflow:
                     candidate = None
                     verification = None
 
-            if specification is None or align_specification or (
-                review and any(issue.area == "specification" for issue in review.issues)
+            if (
+                specification is None
+                or align_specification
+                or (review and any(issue.area == "specification" for issue in review.issues))
             ):
                 specification = await self._model_execute(
                     "specification.run",
@@ -145,25 +143,24 @@ class ParserAgentWorkflow:
             )
             if not verification.ok:
                 specification_issues = [
-                    issue for issue in verification.issues
-                    if issue.startswith((
-                        "contract_source_mismatch:",
-                        "observed_field_not_declared:",
-                        "required_output_contract_mismatch:",
-                    ))
+                    issue
+                    for issue in verification.issues
+                    if issue.startswith(
+                        (
+                            "contract_source_mismatch:",
+                            "observed_field_not_declared:",
+                            "required_output_contract_mismatch:",
+                        )
+                    )
                 ]
                 analysis_issues = [
-                    issue for issue in verification.issues
-                    if issue.startswith("extraction_quality:opaque_analysis")
+                    issue for issue in verification.issues if issue.startswith("extraction_quality:opaque_analysis")
                 ]
                 if analysis_issues:
                     review = ReviewReport(
                         accepted=False,
                         summary="Deterministic verification found no observed coverage trust anchor",
-                        issues=[
-                            ReviewIssue(area="analysis", code=issue, message=issue)
-                            for issue in analysis_issues
-                        ],
+                        issues=[ReviewIssue(area="analysis", code=issue, message=issue) for issue in analysis_issues],
                     )
                 elif specification_issues:
                     review = ReviewReport(
@@ -204,12 +201,14 @@ class ParserAgentWorkflow:
             self._current_stage = "completed"
             return outcome
 
-        raise StageFailure(StageError(
-            stage="workflow",
-            code="repair_limit_exhausted",
-            message="Research did not pass verification and independent review after three repair iterations",
-            evidence=verification.issues if verification else [],
-        ))
+        raise StageFailure(
+            StageError(
+                stage="workflow",
+                code="repair_limit_exhausted",
+                message="Research did not pass verification and independent review after three repair iterations",
+                evidence=verification.issues if verification else [],
+            )
+        )
 
     async def _evaluate_candidates(
         self,
@@ -217,20 +216,14 @@ class ParserAgentWorkflow:
         analysis: InitialInterpretation,
     ) -> tuple[CandidateSet, list[CandidateEvidence], ResearchDecision]:
         candidates = await self._execute("search.run", [observation, analysis], CandidateSet)
-        evidence = await self._execute(
-            "execution.run", [observation, analysis, candidates], list[CandidateEvidence]
-        )
-        bound_evidence = []
+        evidence = await self._execute("execution.run", [observation, analysis, candidates], list[CandidateEvidence])
+        bound_evidence: list[CandidateEvidence] = []
         for item in evidence:
             if item.parser_result.ok and not item.validation_issues and not item.coverage.ok:
-                item = await self._model_execute(
-                    "coverage.bind", [observation, analysis, item], CandidateEvidence
-                )
+                item = await self._model_execute("coverage.bind", [observation, analysis, item], CandidateEvidence)
             bound_evidence.append(item)
         evidence = bound_evidence
-        decision = await self._execute(
-            "decision.run", [observation, analysis, evidence], ResearchDecision
-        )
+        decision = await self._execute("decision.run", [observation, analysis, evidence], ResearchDecision)
         return candidates, evidence, decision
 
     async def _load_baseline(self, decision: ResearchDecision) -> ParserBaseline | None:
@@ -246,18 +239,24 @@ class ParserAgentWorkflow:
         evidence: list[CandidateEvidence],
     ) -> tuple[ReviewRequest, ReviewReport]:
         reference = self._reference(decision)
-        selected = next((
-            item for item in evidence
-            if item.matched
-            and item.candidate.family_id == reference.family_id
-            and item.candidate.revision == reference.revision
-        ), None)
+        selected = next(
+            (
+                item
+                for item in evidence
+                if item.matched
+                and item.candidate.family_id == reference.family_id
+                and item.candidate.revision == reference.revision
+            ),
+            None,
+        )
         if selected is None:
-            raise StageFailure(StageError(
-                stage="workflow",
-                code="missing_reuse_coverage",
-                message="Reuse requires coverage evidence for the selected revision",
-            ))
+            raise StageFailure(
+                StageError(
+                    stage="workflow",
+                    code="missing_reuse_coverage",
+                    message="Reuse requires coverage evidence for the selected revision",
+                )
+            )
         request = await self._execute(
             "verification.reuse",
             [observation, analysis, reference, selected.coverage],
@@ -272,9 +271,7 @@ class ParserAgentWorkflow:
         request: ReviewRequest,
     ) -> ResearchOutcome:
         reference = self._reference(decision)
-        outcome = await self._execute(
-            "acceptance.reuse", [reference, request], ResearchOutcome
-        )
+        outcome = await self._execute("acceptance.reuse", [reference, request], ResearchOutcome)
         self._current_stage = "completed"
         return outcome
 
@@ -284,9 +281,7 @@ class ParserAgentWorkflow:
         analysis: InitialInterpretation,
         decision: ResearchDecision,
     ) -> ResearchOutcome:
-        outcome = await self._execute(
-            "acceptance.unknown", [observation, analysis, decision], ResearchOutcome
-        )
+        outcome = await self._execute("acceptance.unknown", [observation, analysis, decision], ResearchOutcome)
         self._current_stage = "completed"
         return outcome
 
@@ -298,11 +293,14 @@ class ParserAgentWorkflow:
         reference = decision.baseline
         if reference is None:
             return None
-        selected = next((
-            item for item in evidence
-            if item.candidate.family_id == reference.family_id
-            and item.candidate.revision == reference.revision
-        ), None)
+        selected = next(
+            (
+                item
+                for item in evidence
+                if item.candidate.family_id == reference.family_id and item.candidate.revision == reference.revision
+            ),
+            None,
+        )
         return selected.coverage if selected is not None else None
 
     def _needs_specification_alignment(self, request: ReviewRequest) -> bool:
@@ -315,28 +313,32 @@ class ParserAgentWorkflow:
 
     def _reference(self, decision: ResearchDecision) -> CandidateReference:
         if not decision.family_id or decision.revision is None:
-            raise StageFailure(StageError(
-                stage="workflow",
-                code="invalid_reuse_decision",
-                message="Reuse requires non-empty family_id and revision",
-            ))
+            raise StageFailure(
+                StageError(
+                    stage="workflow",
+                    code="invalid_reuse_decision",
+                    message="Reuse requires non-empty family_id and revision",
+                )
+            )
         return CandidateReference(
             family_id=decision.family_id,
             revision=decision.revision,
         )
 
-    async def _model_execute(self, name: str, args: list, result_type):
+    async def _model_execute(self, name: str, args: list[Any], result_type: type[ResultT]) -> ResultT:
         self._model_iterations += 1
         if self._model_iterations > 8:
-            raise StageFailure(StageError(
-                stage="workflow",
-                code="model_iteration_limit_exhausted",
-                message="The workflow exceeded eight model invocations",
-                retryable=False,
-            ))
+            raise StageFailure(
+                StageError(
+                    stage="workflow",
+                    code="model_iteration_limit_exhausted",
+                    message="The workflow exceeded eight model invocations",
+                    retryable=False,
+                )
+            )
         return await self._execute(name, args, result_type)
 
-    async def _execute(self, name: str, args: list, result_type):
+    async def _execute(self, name: str, args: list[Any], result_type: type[ResultT]) -> ResultT:
         self._current_stage = name
         result = await workflow.execute_activity(
             name,
@@ -346,4 +348,4 @@ class ParserAgentWorkflow:
             retry_policy=RetryPolicy(maximum_attempts=3),
         )
         self._completed_stages.append(name)
-        return result
+        return cast(ResultT, result)

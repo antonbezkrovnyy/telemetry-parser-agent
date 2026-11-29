@@ -1,11 +1,15 @@
 import asyncio
-from concurrent.futures import ThreadPoolExecutor
 import json
-from pathlib import Path
 import uuid
-import pytest
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any, cast
 
+import pytest
+from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage
+from pydantic import BaseModel
 from temporalio.client import WorkflowFailureError
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
@@ -27,6 +31,7 @@ from parser_agent.contracts import (
     ParserDescription,
     RawObservation,
     RecordField,
+    ResearchOutcome,
     ReviewIssue,
     ReviewReport,
     RevisionPlan,
@@ -39,13 +44,14 @@ from parser_agent.registry import Registry
 from parser_agent.runtime import build_activities
 from parser_agent.workflow import ParserAgentWorkflow
 
-
 TRUNCATED = "<132>Feb 12 2023 13:00:30 host : %ASA-4-106100: ..."
 FULL = "<132>Feb 12 2023 13:00:30 host : %ASA-4-106100: access-list CSM_FW_ACL_ denied tcp Outside/131.9.85.43(14015) -> PUB_DMZ/191.189.210.52(22) hit-cnt 1 first hit [0x6921d058, 0x00000000]"
-FULL_SECOND = FULL.replace("131.9.85.43", "182.67.171.242").replace("191.189.210.52", "215.75.79.189").replace("14015", "15000")
+FULL_SECOND = (
+    FULL.replace("131.9.85.43", "182.67.171.242").replace("191.189.210.52", "215.75.79.189").replace("14015", "15000")
+)
 
 
-def observed(name, value, required=True):
+def observed(name: str, value: str, required: bool = True) -> ObservedValue:
     return ObservedValue(
         value=value,
         proposed_name=name,
@@ -55,7 +61,7 @@ def observed(name, value, required=True):
     )
 
 
-def analysis(raw, values, incomplete=False):
+def analysis(raw: str, values: list[ObservedValue], incomplete: bool = False) -> InitialInterpretation:
     result = InitialInterpretation(
         summary="ASA access-list event",
         identifiers=["%ASA-4-106100"],
@@ -68,7 +74,7 @@ def analysis(raw, values, incomplete=False):
     return confirm_analysis(result, raw)
 
 
-def specification(values):
+def specification(values: list[ObservedValue]) -> SemanticSpecification:
     return SemanticSpecification(
         essence="ASA 106100 access-list verdict",
         structure=[
@@ -100,21 +106,28 @@ def specification(values):
     )
 
 
-def descriptions():
+def descriptions() -> tuple[FamilyDescription, ParserDescription]:
     return (
         FamilyDescription(
-            summary="ASA 106100", event_semantics="ACL verdict", envelope_and_payload="ASA syslog",
-            dispatch="msg_id 106100", applicability="Observed ASA 106100 grammar", exclusions="Other message ids",
+            summary="ASA 106100",
+            event_semantics="ACL verdict",
+            envelope_and_payload="ASA syslog",
+            dispatch="msg_id 106100",
+            applicability="Observed ASA 106100 grammar",
+            exclusions="Other message ids",
         ),
         ParserDescription(
-            summary="Grok ASA parser", input_contract="Unchanged raw", layering="Explicit Grok layer",
-            output_contract="Observed fields", revision_reason="Coverage correction",
+            summary="Grok ASA parser",
+            input_contract="Unchanged raw",
+            layering="Explicit Grok layer",
+            output_contract="Observed fields",
+            revision_reason="Coverage correction",
             regression_and_limitations="Baseline evidence is re-executed",
         ),
     )
 
 
-def pattern(name, definition, positive, negative):
+def pattern(name: str, definition: str, positive: str, negative: str) -> GrokPattern:
     return GrokPattern(
         name=name,
         definition=definition,
@@ -124,24 +137,30 @@ def pattern(name, definition, positive, negative):
     )
 
 
-def old_parser():
+def old_parser() -> ParserDefinition:
     return ParserDefinition(
         patterns=[
             pattern("MSG_ID", "106100", "106100", "106101"),
             pattern("BODY", "[\\s\\S]+", "...", ""),
         ],
-        layers=[GrokLayer(
-            name="asa",
-            source="raw",
-            pattern="<132>Feb 12 2023 13:00:30 host : %ASA-4-%{MSG_ID:msg_id}: %{BODY:body}",
-        )],
-        constraints=[{
-            "field": "msg_id", "equals": "106100", "description": "Stable message id",
-        }],
+        layers=[
+            GrokLayer(
+                name="asa",
+                source="raw",
+                pattern="<132>Feb 12 2023 13:00:30 host : %ASA-4-%{MSG_ID:msg_id}: %{BODY:body}",
+            )
+        ],
+        constraints=[
+            {
+                "field": "msg_id",
+                "equals": "106100",
+                "description": "Stable message id",
+            }
+        ],
     )
 
 
-def full_parser():
+def full_parser() -> ParserDefinition:
     return ParserDefinition(
         patterns=[
             pattern("MSG_ID", "106100", "106100", "106101"),
@@ -151,37 +170,51 @@ def full_parser():
             pattern("PORT", "[0-9]+", "22", "ssh"),
             pattern("HIT_COUNT", "[0-9]+", "1", "one"),
         ],
-        layers=[GrokLayer(
-            name="asa",
-            source="raw",
-            pattern=(
-                "<132>Feb 12 2023 13:00:30 host : %ASA-4-%{MSG_ID:msg_id}: "
-                "access-list CSM_FW_ACL_ %{ACTION:action} %{PROTOCOL:protocol} "
-                "Outside/%{IP:src_ip}\\(%{PORT:src_port}\\) -> "
-                "PUB_DMZ/%{IP:dst_ip}\\(%{PORT:dst_port}\\) "
-                "hit-cnt %{HIT_COUNT:hit_count} first hit [\\s\\S]+"
-            ),
-        )],
-        constraints=[{
-            "field": "msg_id", "equals": "106100", "description": "Stable message id",
-        }],
+        layers=[
+            GrokLayer(
+                name="asa",
+                source="raw",
+                pattern=(
+                    "<132>Feb 12 2023 13:00:30 host : %ASA-4-%{MSG_ID:msg_id}: "
+                    "access-list CSM_FW_ACL_ %{ACTION:action} %{PROTOCOL:protocol} "
+                    "Outside/%{IP:src_ip}\\(%{PORT:src_port}\\) -> "
+                    "PUB_DMZ/%{IP:dst_ip}\\(%{PORT:dst_port}\\) "
+                    "hit-cnt %{HIT_COUNT:hit_count} first hit [\\s\\S]+"
+                ),
+            )
+        ],
+        constraints=[
+            {
+                "field": "msg_id",
+                "equals": "106100",
+                "description": "Stable message id",
+            }
+        ],
     )
 
 
-def candidate(parser, raw, values):
+def candidate(parser: ParserDefinition, raw: str, values: list[ObservedValue]) -> ParserCandidate:
     family, parser_description = descriptions()
     return ParserCandidate(
         parser=parser,
-        observations=[Observation(
-            raw=raw,
-            expected={item.proposed_name: item.value for item in values},
-        )],
+        observations=[
+            Observation(
+                raw=raw,
+                expected={item.proposed_name: item.value for item in values},
+            )
+        ],
         family_description=family,
         parser_description=parser_description,
     )
 
 
-def seed(registry, family_id, raw, parser, values):
+def seed(
+    registry: Registry,
+    family_id: str,
+    raw: str,
+    parser: ParserDefinition,
+    values: list[ObservedValue],
+) -> None:
     family, parser_description = descriptions()
     spec = specification(values)
     plan = RevisionPlan(
@@ -199,24 +232,24 @@ def seed(registry, family_id, raw, parser, values):
 
 
 class FakeAgent:
-    def __init__(self, response):
+    def __init__(self, response: BaseModel) -> None:
         self.response = response
 
-    def invoke(self, input, config=None):
+    def invoke(self, input: Any, config: Any = None) -> dict[str, list[AIMessage]]:
         return {"messages": [AIMessage(content=self.response.model_dump_json())]}
 
 
 def fake_factory(
-    initial_analysis,
-    corrected_analysis,
-    spec,
-    new_candidate,
-    reviews,
-    binding_plan=None,
-):
+    initial_analysis: InitialInterpretation,
+    corrected_analysis: InitialInterpretation,
+    spec: SemanticSpecification,
+    new_candidate: ParserCandidate,
+    reviews: list[ReviewReport],
+    binding_plan: CoverageBindingPlan | None = None,
+) -> Callable[..., FakeAgent]:
     review_iter = iter(reviews)
 
-    def factory(model, tools, middleware, system_prompt):
+    def factory(model: Any, tools: Any, middleware: Any, system_prompt: str) -> FakeAgent:
         if "independent evidence analysis" in system_prompt:
             return FakeAgent(initial_analysis)
         if "Resolve observed-value coverage bindings" in system_prompt:
@@ -232,16 +265,28 @@ def fake_factory(
     return factory
 
 
-def settings(tmp_path):
+def settings(tmp_path: Path) -> Settings:
     return Settings(
-        temporal_address="unused", temporal_namespace="default", task_queue=f"test-{uuid.uuid4()}",
-        database=tmp_path / "registry.db", model_name="fake", model_base_url="http://unused",
-        model_api_key=None, model_timeout_seconds=1, activity_timeout_seconds=180, max_stage_attempts=3,
+        temporal_address="unused",
+        temporal_namespace="default",
+        task_queue=f"test-{uuid.uuid4()}",
+        database=tmp_path / "registry.db",
+        model_name="fake",
+        model_base_url="http://unused",
+        model_api_key=None,
+        model_timeout_seconds=1,
+        activity_timeout_seconds=180,
+        max_stage_attempts=3,
     )
 
 
-async def execute_with_activities(settings_value, registry, raw, factory):
-    _, activities = build_activities(settings_value, object(), registry)
+async def execute_with_activities(
+    settings_value: Settings,
+    registry: Registry,
+    raw: str,
+    factory: Callable[..., FakeAgent],
+) -> ResearchOutcome:
+    _, activities = build_activities(settings_value, cast(BaseChatModel, object()), registry)
     async with await WorkflowEnvironment.start_time_skipping(data_converter=pydantic_data_converter) as environment:
         with ThreadPoolExecutor() as executor:
             async with Worker(
@@ -252,6 +297,7 @@ async def execute_with_activities(settings_value, registry, raw, factory):
                 activity_executor=executor,
             ):
                 from unittest.mock import patch
+
                 with patch("parser_agent.llm.create_agent", factory):
                     return await environment.client.execute_workflow(
                         ParserAgentWorkflow.run,
@@ -261,11 +307,16 @@ async def execute_with_activities(settings_value, registry, raw, factory):
                     )
 
 
-def test_catchall_cannot_reuse_record_with_uncovered_fields():
+def test_catchall_cannot_reuse_record_with_uncovered_fields() -> None:
     values = [
-        observed("msg_id", "106100"), observed("action", "denied"), observed("protocol", "tcp"),
-        observed("src_ip", "131.9.85.43"), observed("src_port", "14015"),
-        observed("dst_ip", "191.189.210.52"), observed("dst_port", "22"), observed("hit_count", "1"),
+        observed("msg_id", "106100"),
+        observed("action", "denied"),
+        observed("protocol", "tcp"),
+        observed("src_ip", "131.9.85.43"),
+        observed("src_port", "14015"),
+        observed("dst_ip", "191.189.210.52"),
+        observed("dst_port", "22"),
+        observed("hit_count", "1"),
     ]
     evidence = assess_candidate(
         CandidateReference(family_id="asa-4-106100", revision=1),
@@ -280,15 +331,20 @@ def test_catchall_cannot_reuse_record_with_uncovered_fields():
     assert "observed_field_not_declared" in {issue.code for issue in evidence.coverage.issues}
 
 
-def test_reuse_review_routes_missing_semantics_to_analysis(tmp_path, monkeypatch):
+def test_reuse_review_routes_missing_semantics_to_analysis(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ("EMBED_API_MODEL", "EMBED_API_BASE_URL", "EMBED_API_KEY"):
         monkeypatch.delenv(name, raising=False)
     registry = Registry(tmp_path / "registry.db")
     old_values = [observed("msg_id", "106100")]
     full_values = [
-        observed("msg_id", "106100"), observed("action", "denied"), observed("protocol", "tcp"),
-        observed("src_ip", "131.9.85.43"), observed("src_port", "14015"),
-        observed("dst_ip", "191.189.210.52"), observed("dst_port", "22"), observed("hit_count", "1"),
+        observed("msg_id", "106100"),
+        observed("action", "denied"),
+        observed("protocol", "tcp"),
+        observed("src_ip", "131.9.85.43"),
+        observed("src_port", "14015"),
+        observed("dst_ip", "191.189.210.52"),
+        observed("dst_port", "22"),
+        observed("hit_count", "1"),
     ]
     seed(registry, "asa-4-106100", TRUNCATED, old_parser(), old_values)
     initial = analysis(FULL, old_values, incomplete=True)
@@ -297,18 +353,24 @@ def test_reuse_review_routes_missing_semantics_to_analysis(tmp_path, monkeypatch
         ReviewReport(
             accepted=False,
             summary="Raw contains uncovered ACL fields",
-            issues=[ReviewIssue(
-                area="analysis", code="missing_observed_values", message="Analyze action, protocol and endpoints",
-            )],
+            issues=[
+                ReviewIssue(
+                    area="analysis",
+                    code="missing_observed_values",
+                    message="Analyze action, protocol and endpoints",
+                )
+            ],
         ),
         ReviewReport(accepted=True, summary="All observed values are covered"),
     ]
-    factory = fake_factory(initial, corrected, specification(full_values), candidate(full_parser(), FULL, full_values), reviews)
+    factory = fake_factory(
+        initial, corrected, specification(full_values), candidate(full_parser(), FULL, full_values), reviews
+    )
     # The first analysis must be corrected only after the review.
     original_factory = factory
     analysis_calls = 0
 
-    def stateful_factory(model, tools, middleware, system_prompt):
+    def stateful_factory(model: Any, tools: Any, middleware: Any, system_prompt: str) -> FakeAgent:
         nonlocal analysis_calls
         if "independent evidence analysis" in system_prompt:
             analysis_calls += 1
@@ -323,19 +385,29 @@ def test_reuse_review_routes_missing_semantics_to_analysis(tmp_path, monkeypatch
     registry.close()
 
 
-def test_accepted_reuse_appends_new_evidence(tmp_path, monkeypatch):
+def test_accepted_reuse_appends_new_evidence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ("EMBED_API_MODEL", "EMBED_API_BASE_URL", "EMBED_API_KEY"):
         monkeypatch.delenv(name, raising=False)
     registry = Registry(tmp_path / "registry.db")
     values = [
-        observed("msg_id", "106100"), observed("action", "denied"), observed("protocol", "tcp"),
-        observed("src_ip", "182.67.171.242"), observed("src_port", "15000"),
-        observed("dst_ip", "215.75.79.189"), observed("dst_port", "22"), observed("hit_count", "1"),
+        observed("msg_id", "106100"),
+        observed("action", "denied"),
+        observed("protocol", "tcp"),
+        observed("src_ip", "182.67.171.242"),
+        observed("src_port", "15000"),
+        observed("dst_ip", "215.75.79.189"),
+        observed("dst_port", "22"),
+        observed("hit_count", "1"),
     ]
     original_values = [
-        observed("msg_id", "106100"), observed("action", "denied"), observed("protocol", "tcp"),
-        observed("src_ip", "131.9.85.43"), observed("src_port", "14015"),
-        observed("dst_ip", "191.189.210.52"), observed("dst_port", "22"), observed("hit_count", "1"),
+        observed("msg_id", "106100"),
+        observed("action", "denied"),
+        observed("protocol", "tcp"),
+        observed("src_ip", "131.9.85.43"),
+        observed("src_port", "14015"),
+        observed("dst_ip", "191.189.210.52"),
+        observed("dst_port", "22"),
+        observed("hit_count", "1"),
     ]
     seed(registry, "asa-4-106100", FULL, full_parser(), original_values)
     current_analysis = analysis(FULL_SECOND, values)
@@ -353,31 +425,47 @@ def test_accepted_reuse_appends_new_evidence(tmp_path, monkeypatch):
     registry.close()
 
 
-def test_reuse_binds_semantic_alias_and_rechecks_it_before_acceptance(tmp_path, monkeypatch):
+def test_reuse_binds_semantic_alias_and_rechecks_it_before_acceptance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     for name in ("EMBED_API_MODEL", "EMBED_API_BASE_URL", "EMBED_API_KEY"):
         monkeypatch.delenv(name, raising=False)
     registry = Registry(tmp_path / "registry.db")
     original_values = [
-        observed("msg_id", "106100"), observed("action", "denied"), observed("protocol", "tcp"),
-        observed("src_ip", "131.9.85.43"), observed("src_port", "14015"),
-        observed("dst_ip", "191.189.210.52"), observed("dst_port", "22"), observed("hit_count", "1"),
+        observed("msg_id", "106100"),
+        observed("action", "denied"),
+        observed("protocol", "tcp"),
+        observed("src_ip", "131.9.85.43"),
+        observed("src_port", "14015"),
+        observed("dst_ip", "191.189.210.52"),
+        observed("dst_port", "22"),
+        observed("hit_count", "1"),
     ]
     aliased_values = [
         observed("access_decision" if item.proposed_name == "action" else item.proposed_name, item.value)
         for item in [
-            observed("msg_id", "106100"), observed("action", "denied"), observed("protocol", "tcp"),
-            observed("src_ip", "182.67.171.242"), observed("src_port", "15000"),
-            observed("dst_ip", "215.75.79.189"), observed("dst_port", "22"), observed("hit_count", "1"),
+            observed("msg_id", "106100"),
+            observed("action", "denied"),
+            observed("protocol", "tcp"),
+            observed("src_ip", "182.67.171.242"),
+            observed("src_port", "15000"),
+            observed("dst_ip", "215.75.79.189"),
+            observed("dst_port", "22"),
+            observed("hit_count", "1"),
         ]
     ]
     seed(registry, "asa-4-106100", FULL, full_parser(), original_values)
     current_analysis = analysis(FULL_SECOND, aliased_values)
-    binding_plan = CoverageBindingPlan(bindings=[CoverageBinding(
-        observed_name="access_decision",
-        record_fields=["action"],
-        relation="exact",
-        reason="Both fields denote the access-control decision",
-    )])
+    binding_plan = CoverageBindingPlan(
+        bindings=[
+            CoverageBinding(
+                observed_name="access_decision",
+                record_fields=["action"],
+                relation="exact",
+                reason="Both fields denote the access-control decision",
+            )
+        ]
+    )
     factory = fake_factory(
         current_analysis,
         current_analysis,
@@ -398,27 +486,46 @@ def test_reuse_binds_semantic_alias_and_rechecks_it_before_acceptance(tmp_path, 
     coverage = verification["candidate"][0]["coverage"]
     assert coverage["ok"] is True
     assert coverage["covered_fields"] == [
-        "action", "dst_ip", "dst_port", "hit_count", "msg_id", "protocol", "src_ip", "src_port",
+        "action",
+        "dst_ip",
+        "dst_port",
+        "hit_count",
+        "msg_id",
+        "protocol",
+        "src_ip",
+        "src_port",
     ]
     assert coverage["bindings"] == [binding_plan.bindings[0].model_dump(mode="json")]
     registry.close()
 
 
-def test_rejected_alias_reuse_aligns_specification_before_first_construction(tmp_path, monkeypatch):
+def test_rejected_alias_reuse_aligns_specification_before_first_construction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     for name in ("EMBED_API_MODEL", "EMBED_API_BASE_URL", "EMBED_API_KEY"):
         monkeypatch.delenv(name, raising=False)
     registry = Registry(tmp_path / "registry.db")
     original_values = [
-        observed("msg_id", "106100"), observed("action", "denied"), observed("protocol", "tcp"),
-        observed("src_ip", "131.9.85.43"), observed("src_port", "14015"),
-        observed("dst_ip", "191.189.210.52"), observed("dst_port", "22"), observed("hit_count", "1"),
+        observed("msg_id", "106100"),
+        observed("action", "denied"),
+        observed("protocol", "tcp"),
+        observed("src_ip", "131.9.85.43"),
+        observed("src_port", "14015"),
+        observed("dst_ip", "191.189.210.52"),
+        observed("dst_port", "22"),
+        observed("hit_count", "1"),
     ]
     aliased_values = [
         observed("access_decision" if item.proposed_name == "action" else item.proposed_name, item.value)
         for item in [
-            observed("msg_id", "106100"), observed("action", "denied"), observed("protocol", "tcp"),
-            observed("src_ip", "182.67.171.242"), observed("src_port", "15000"),
-            observed("dst_ip", "215.75.79.189"), observed("dst_port", "22"), observed("hit_count", "1"),
+            observed("msg_id", "106100"),
+            observed("action", "denied"),
+            observed("protocol", "tcp"),
+            observed("src_ip", "182.67.171.242"),
+            observed("src_port", "15000"),
+            observed("dst_ip", "215.75.79.189"),
+            observed("dst_port", "22"),
+            observed("hit_count", "1"),
         ]
     ]
     seed(registry, "asa-4-106100", FULL, full_parser(), original_values)
@@ -426,21 +533,27 @@ def test_rejected_alias_reuse_aligns_specification_before_first_construction(tmp
     corrected_parser.layers[0].pattern = corrected_parser.layers[0].pattern.replace(
         "%{ACTION:action}", "%{ACTION:access_decision}"
     )
-    binding_plan = CoverageBindingPlan(bindings=[CoverageBinding(
-        observed_name="access_decision",
-        record_fields=["action"],
-        relation="exact",
-        reason="Both fields denote the access-control decision",
-    )])
+    binding_plan = CoverageBindingPlan(
+        bindings=[
+            CoverageBinding(
+                observed_name="access_decision",
+                record_fields=["action"],
+                relation="exact",
+                reason="Both fields denote the access-control decision",
+            )
+        ]
+    )
     reviews = [
         ReviewReport(
             accepted=False,
             summary="The existing description needs correction",
-            issues=[ReviewIssue(
-                area="parser",
-                code="instance_specific_family_description",
-                message="Replace current endpoint values with stable family semantics",
-            )],
+            issues=[
+                ReviewIssue(
+                    area="parser",
+                    code="instance_specific_family_description",
+                    message="Replace current endpoint values with stable family semantics",
+                )
+            ],
         ),
         ReviewReport(accepted=True, summary="Aligned candidate is verified"),
     ]
@@ -455,7 +568,7 @@ def test_rejected_alias_reuse_aligns_specification_before_first_construction(tmp
         binding_plan,
     )
 
-    def tracking_factory(model, tools, middleware, system_prompt):
+    def tracking_factory(model: Any, tools: Any, middleware: Any, system_prompt: str) -> FakeAgent:
         if "independent evidence analysis" in system_prompt:
             events.append("interpretation")
         elif "Resolve observed-value coverage bindings" in system_prompt:
@@ -472,29 +585,45 @@ def test_rejected_alias_reuse_aligns_specification_before_first_construction(tmp
     assert result.status == "created"
     assert result.revision == 2
     assert events == [
-        "interpretation", "coverage", "review", "specification", "construction", "review",
+        "interpretation",
+        "coverage",
+        "review",
+        "specification",
+        "construction",
+        "review",
     ]
-    assert "access_decision" in {
-        field["name"] for field in registry.get("asa-4-106100", 2)["record_schema"]
-    }
+    revision = registry.get("asa-4-106100", 2)
+    assert revision is not None
+    assert "access_decision" in {field["name"] for field in revision["record_schema"]}
     assert registry.evidence_for("asa-4-106100", 1) == [FULL]
     registry.close()
 
 
-def test_required_output_change_creates_variant_with_baseline_regression(tmp_path, monkeypatch):
+def test_required_output_change_creates_variant_with_baseline_regression(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     for name in ("EMBED_API_MODEL", "EMBED_API_BASE_URL", "EMBED_API_KEY"):
         monkeypatch.delenv(name, raising=False)
     registry = Registry(tmp_path / "registry.db")
     original_values = [
-        observed("msg_id", "106100"), observed("action", "denied", required=False),
-        observed("protocol", "tcp"), observed("src_ip", "131.9.85.43"),
-        observed("src_port", "14015"), observed("dst_ip", "191.189.210.52"),
-        observed("dst_port", "22"), observed("hit_count", "1"),
+        observed("msg_id", "106100"),
+        observed("action", "denied", required=False),
+        observed("protocol", "tcp"),
+        observed("src_ip", "131.9.85.43"),
+        observed("src_port", "14015"),
+        observed("dst_ip", "191.189.210.52"),
+        observed("dst_port", "22"),
+        observed("hit_count", "1"),
     ]
     corrected_values = [
-        observed("msg_id", "106100"), observed("action", "denied"), observed("protocol", "tcp"),
-        observed("src_ip", "182.67.171.242"), observed("src_port", "15000"),
-        observed("dst_ip", "215.75.79.189"), observed("dst_port", "22"), observed("hit_count", "1"),
+        observed("msg_id", "106100"),
+        observed("action", "denied"),
+        observed("protocol", "tcp"),
+        observed("src_ip", "182.67.171.242"),
+        observed("src_port", "15000"),
+        observed("dst_ip", "215.75.79.189"),
+        observed("dst_port", "22"),
+        observed("hit_count", "1"),
     ]
     seed(registry, "asa-4-106100", FULL, full_parser(), original_values)
     current_analysis = analysis(FULL_SECOND, corrected_values)
@@ -514,6 +643,8 @@ def test_required_output_change_creates_variant_with_baseline_regression(tmp_pat
     assert registry.evidence_for("asa-4-106100", 2) == [FULL_SECOND]
     old_record = registry.get("asa-4-106100", 1)
     new_record = registry.get("asa-4-106100", 2)
+    assert old_record is not None
+    assert new_record is not None
     old_action = next(field for field in old_record["record_schema"] if field["name"] == "action")
     new_action = next(field for field in new_record["record_schema"] if field["name"] == "action")
     assert old_action["required"] is False
@@ -522,14 +653,19 @@ def test_required_output_change_creates_variant_with_baseline_regression(tmp_pat
     registry.close()
 
 
-def test_repair_exhaustion_is_terminal_workflow_failure(tmp_path, monkeypatch):
+def test_repair_exhaustion_is_terminal_workflow_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ("EMBED_API_MODEL", "EMBED_API_BASE_URL", "EMBED_API_KEY"):
         monkeypatch.delenv(name, raising=False)
     registry = Registry(tmp_path / "registry.db")
     values = [
-        observed("msg_id", "106100"), observed("action", "denied"), observed("protocol", "tcp"),
-        observed("src_ip", "131.9.85.43"), observed("src_port", "14015"),
-        observed("dst_ip", "191.189.210.52"), observed("dst_port", "22"), observed("hit_count", "1"),
+        observed("msg_id", "106100"),
+        observed("action", "denied"),
+        observed("protocol", "tcp"),
+        observed("src_ip", "131.9.85.43"),
+        observed("src_port", "14015"),
+        observed("dst_ip", "191.189.210.52"),
+        observed("dst_port", "22"),
+        observed("hit_count", "1"),
     ]
     current_analysis = analysis(FULL, values)
     factory = fake_factory(
@@ -541,10 +677,12 @@ def test_repair_exhaustion_is_terminal_workflow_failure(tmp_path, monkeypatch):
     )
     try:
         with pytest.raises(WorkflowFailureError):
-            asyncio.run(asyncio.wait_for(
-                execute_with_activities(settings(tmp_path), registry, FULL, factory),
-                timeout=20,
-            ))
+            asyncio.run(
+                asyncio.wait_for(
+                    execute_with_activities(settings(tmp_path), registry, FULL, factory),
+                    timeout=20,
+                )
+            )
         assert registry.latest() == []
     finally:
         registry.close()

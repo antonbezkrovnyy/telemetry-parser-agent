@@ -33,18 +33,18 @@ class CoverageActivity:
         if evidence.coverage.ok:
             return evidence
         if not evidence.parser_result.ok or evidence.validation_issues:
-            raise StageFailure(StageError(
-                stage="coverage.bind",
-                code="coverage_binding_not_applicable",
-                message="Coverage binding requires successful parser execution and output validation",
-            ))
+            raise StageFailure(
+                StageError(
+                    stage="coverage.bind",
+                    code="coverage_binding_not_applicable",
+                    message="Coverage binding requires successful parser execution and output validation",
+                )
+            )
         record = self.registry.get(evidence.candidate.family_id, evidence.candidate.revision)
         if record is None:
             raise ValueError("revision_not_found")
         parser = ParserDefinition.model_validate(record["parser"])
-        record_schema = [
-            RecordField.model_validate(field) for field in record["record_schema"]
-        ]
+        record_schema = [RecordField.model_validate(field) for field in record["record_schema"]]
         system = (
             "Resolve observed-value coverage bindings for exactly one already executed parser candidate. "
             "Different proposed and stored field names are acceptable only when the observed meaning and "
@@ -59,25 +59,24 @@ class CoverageActivity:
             "The runner checks actual values and rejects undeclared, duplicate, optional-for-required and "
             "value-mismatched bindings."
         )
-        human = json.dumps({
-            "observation": observation.model_dump(mode="json"),
-            "observed_values": [
-                item.model_dump(mode="json")
-                for item in interpretation.observed_values
-                if item.confidence == "observed"
-                and item.parser_requirement in {"required_output", "optional_output"}
-            ],
-            "candidate": evidence.candidate.model_dump(mode="json"),
-            "parser": parser.model_dump(mode="json"),
-            "record_schema": [field.model_dump(mode="json") for field in record_schema],
-            "parser_result": evidence.parser_result.model_dump(
-                mode="json", exclude={"trace"}
-            ),
-            "record": {
-                name: value for name, value in evidence.record.items() if name != "raw"
+        human = json.dumps(
+            {
+                "observation": observation.model_dump(mode="json"),
+                "observed_values": [
+                    item.model_dump(mode="json")
+                    for item in interpretation.observed_values
+                    if item.confidence == "observed"
+                    and item.parser_requirement in {"required_output", "optional_output"}
+                ],
+                "candidate": evidence.candidate.model_dump(mode="json"),
+                "parser": parser.model_dump(mode="json"),
+                "record_schema": [field.model_dump(mode="json") for field in record_schema],
+                "parser_result": evidence.parser_result.model_dump(mode="json", exclude={"trace"}),
+                "record": {name: value for name, value in evidence.record.items() if name != "raw"},
+                "coverage": evidence.coverage.model_dump(mode="json"),
             },
-            "coverage": evidence.coverage.model_dump(mode="json"),
-        }, ensure_ascii=False)
+            ensure_ascii=False,
+        )
         plan = invoke_json(
             self.model,
             system,
@@ -120,18 +119,11 @@ class CoverageActivity:
             observation.raw,
             plan.bindings,
         )
-        bound_fields = {
-            field_name
-            for binding in plan.bindings
-            for field_name in binding.record_fields
-        }
+        bound_fields = {field_name for binding in plan.bindings for field_name in binding.record_fields}
         return [
             issue.message
             for issue in coverage.issues
             if issue.code.startswith("binding_")
             or issue.code == "duplicate_coverage_binding"
-            or (
-                issue.code == "required_output_contract_mismatch"
-                and issue.field in bound_fields
-            )
+            or (issue.code == "required_output_contract_mismatch" and issue.field in bound_fields)
         ]

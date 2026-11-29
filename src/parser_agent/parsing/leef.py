@@ -1,8 +1,8 @@
 import re
+from typing import Any
 
 from parser_agent.limits import MAX_CODEC_FIELDS, input_size_error
 from parser_agent.provenance import relative_span
-
 
 LEEF_KEY = re.compile(r"([A-Za-z][A-Za-z0-9_]*)=")
 LEEF_HEADER_FIELDS = (
@@ -33,9 +33,9 @@ def leef_unescape(value: str, delimiter: str) -> str:
     return "".join(result)
 
 
-def parse_leef_extension(extension: str, delimiter: str) -> tuple[dict, list[dict]]:
-    fields = {}
-    spans = []
+def parse_leef_extension(extension: str, delimiter: str) -> tuple[dict[str, str], list[dict[str, Any]]]:
+    fields: dict[str, str] = {}
+    spans: list[dict[str, Any]] = []
     position = 0
     while position < len(extension):
         while position < len(extension) and extension[position].isspace():
@@ -80,7 +80,7 @@ def delimiter_value(raw: str) -> str:
     raise ValueError("invalid_leef_delimiter")
 
 
-def parse_leef(raw: str, params: dict | None = None) -> dict:
+def parse_leef(raw: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
     params = params or {}
     if params:
         return {
@@ -105,9 +105,11 @@ def parse_leef(raw: str, params: dict | None = None) -> dict:
             "error": "invalid_leef_header",
         }
     version = parts[0][0][5:]
-    if (version == "1.0" and len(parts) not in {5, 6}) or (
-        version == "2.0" and len(parts) not in {6, 7}
-    ) or version not in {"1.0", "2.0"}:
+    if (
+        (version == "1.0" and len(parts) not in {5, 6})
+        or (version == "2.0" and len(parts) not in {6, 7})
+        or version not in {"1.0", "2.0"}
+    ):
         return {
             "ok": False,
             "fields": {},
@@ -122,9 +124,7 @@ def parse_leef(raw: str, params: dict | None = None) -> dict:
         spans.append(relative_span(name, raw, start, end, "leef", False))
     try:
         delimiter = "\t" if version == "1.0" else delimiter_value(parts[5][0])
-        has_extension = (version == "1.0" and len(parts) == 6) or (
-            version == "2.0" and len(parts) == 7
-        )
+        has_extension = (version == "1.0" and len(parts) == 6) or (version == "2.0" and len(parts) == 7)
         extension_text = parts[-1][0] if has_extension else ""
         extension, extension_spans = parse_leef_extension(extension_text, delimiter)
     except ValueError as error:

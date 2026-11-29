@@ -1,9 +1,9 @@
 import re
+from typing import Any
 
 from parser_agent.limits import input_size_error
 from parser_agent.parsing.json_codec import _capture_name
 from parser_agent.provenance import relative_span
-
 
 RFC3164 = re.compile(
     r"^<([0-9]{1,3})>([A-Z][a-z]{2} (?: [1-9]|[0-3][0-9])(?: [0-9]{4})? [0-9]{2}:[0-9]{2}:[0-9]{2}) "
@@ -13,22 +13,24 @@ RFC3164 = re.compile(
 SD_PARAM_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
 
 
-def decode_sd_value(raw: str, start: int, end: int) -> tuple[str, list[dict]]:
-    value = []
-    segments = []
+def decode_sd_value(raw: str, start: int, end: int) -> tuple[str, list[dict[str, Any]]]:
+    value: list[str] = []
+    segments: list[dict[str, Any]] = []
     decoded_index = 0
     run_decoded_start = 0
     run_raw_start = start
 
-    def flush(end_position: int):
+    def flush(end_position: int) -> None:
         nonlocal run_decoded_start, run_raw_start
         if decoded_index > run_decoded_start:
-            segments.append({
-                "input_start": run_decoded_start,
-                "input_end": decoded_index,
-                "output_start": run_raw_start - start,
-                "output_end": end_position - start,
-            })
+            segments.append(
+                {
+                    "input_start": run_decoded_start,
+                    "input_end": decoded_index,
+                    "output_start": run_raw_start - start,
+                    "output_end": end_position - start,
+                }
+            )
         run_decoded_start = decoded_index
         run_raw_start = end_position
 
@@ -51,12 +53,14 @@ def decode_sd_value(raw: str, start: int, end: int) -> tuple[str, list[dict]]:
         value.append(escapes[escaped])
         position += 2
         decoded_index += 1
-        segments.append({
-            "input_start": decoded_index - 1,
-            "input_end": decoded_index,
-            "output_start": escape_start - start,
-            "output_end": position - start,
-        })
+        segments.append(
+            {
+                "input_start": decoded_index - 1,
+                "input_end": decoded_index,
+                "output_start": escape_start - start,
+                "output_end": position - start,
+            }
+        )
         run_decoded_start = decoded_index
         run_raw_start = position
     flush(end)
@@ -70,7 +74,7 @@ def priority(value: str) -> int:
     return number
 
 
-def parse_rfc3164(raw: str) -> dict:
+def parse_rfc3164(raw: str) -> dict[str, Any]:
     match = RFC3164.fullmatch(raw)
     if not match:
         return {"ok": False, "fields": {}, "spans": [], "residual": raw, "error": "invalid_rfc3164"}
@@ -108,9 +112,9 @@ def token(raw: str, position: int, name: str) -> tuple[str, int, int, int]:
     return raw[position:end], position, end, end + 1
 
 
-def parse_structured_data(raw: str, position: int) -> tuple[dict, list[dict], int]:
-    fields = {}
-    spans = []
+def parse_structured_data(raw: str, position: int) -> tuple[dict[str, str], list[dict[str, Any]], int]:
+    fields: dict[str, str] = {}
+    spans: list[dict[str, Any]] = []
     if raw[position] == "-":
         end = position + 1
         if end < len(raw) and raw[end] == " ":
@@ -167,7 +171,7 @@ def parse_structured_data(raw: str, position: int) -> tuple[dict, list[dict], in
     return fields, spans, position
 
 
-def parse_rfc5424(raw: str) -> dict:
+def parse_rfc5424(raw: str) -> dict[str, Any]:
     if not raw.startswith("<"):
         return {"ok": False, "fields": {}, "spans": [], "residual": raw, "error": "invalid_rfc5424"}
     pri_end = raw.find(">")
@@ -201,7 +205,7 @@ def parse_rfc5424(raw: str) -> dict:
         return {"ok": False, "fields": {}, "spans": [], "residual": raw, "error": str(error)}
 
 
-def parse_syslog(raw: str, params: dict | None = None) -> dict:
+def parse_syslog(raw: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
     params = params or {"variant": "auto"}
     if set(params) - {"variant"} or params.get("variant", "auto") not in {"auto", "rfc3164", "rfc5424"}:
         return {

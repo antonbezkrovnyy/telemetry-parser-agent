@@ -1,5 +1,5 @@
-from dataclasses import dataclass
 import os
+from dataclasses import dataclass
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -36,12 +36,8 @@ def load_settings() -> Settings:
         model_timeout_seconds=float(os.getenv("PARSER_AI_TIMEOUT_SECONDS", "120")),
         activity_timeout_seconds=float(os.getenv("PARSER_AGENT_ACTIVITY_TIMEOUT_SECONDS", "180")),
         max_stage_attempts=int(os.getenv("PARSER_AGENT_MAX_STAGE_ATTEMPTS", "3")),
-        phoenix_enabled=os.getenv("PHOENIX_ENABLED", "false").strip().casefold() in {
-            "1", "true", "yes", "on"
-        },
+        phoenix_enabled=os.getenv("PHOENIX_ENABLED", "false").strip().casefold() in {"1", "true", "yes", "on"},
         phoenix_project=os.getenv("PHOENIX_PROJECT", "parser-agent"),
-        phoenix_collector_endpoint=os.getenv(
-            "PHOENIX_COLLECTOR_ENDPOINT", "http://127.0.0.1:6006"
-        ),
+        phoenix_collector_endpoint=os.getenv("PHOENIX_COLLECTOR_ENDPOINT", "http://127.0.0.1:6006"),
         phoenix_api_key=os.getenv("PHOENIX_API_KEY"),
     )

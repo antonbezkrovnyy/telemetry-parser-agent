@@ -1,27 +1,35 @@
-from contextlib import contextmanager
 import json
 import re
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from langchain_core.callbacks import UsageMetadataCallbackHandler
-from opentelemetry.trace import Status, StatusCode
+from opentelemetry.trace import Span, Status, StatusCode, TracerProvider
 from pydantic import BaseModel
 from temporalio import activity
 
 from parser_agent.config import Settings
 
-
-_provider = None
+_provider: TracerProvider | None = None
 _provider_lock = threading.Lock()
 _SECRET_KEYS = {
-    "api_key", "apikey", "authorization", "password", "secret", "credentials",
-    "access_token", "refresh_token", "id_token", "client_secret",
+    "api_key",
+    "apikey",
+    "authorization",
+    "password",
+    "secret",
+    "credentials",
+    "access_token",
+    "refresh_token",
+    "id_token",
+    "client_secret",
 }
 _BEARER = re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]+")
 
 
-def configure_phoenix(settings: Settings):
+def configure_phoenix(settings: Settings) -> TracerProvider | None:
     global _provider
     if not settings.phoenix_enabled:
         return None
@@ -45,7 +53,7 @@ def configure_phoenix(settings: Settings):
         return _provider
 
 
-def current_provider():
+def current_provider() -> TracerProvider | None:
     return _provider
 
 
@@ -55,12 +63,14 @@ def activity_metadata(stage: str) -> dict[str, str | int]:
         info = activity.info()
     except RuntimeError:
         return metadata
-    metadata.update({
-        "telemetry.workflow_id": info.workflow_id,
-        "telemetry.workflow_run_id": info.workflow_run_id,
-        "telemetry.activity": info.activity_type,
-        "telemetry.attempt": info.attempt,
-    })
+    metadata.update(
+        {
+            "telemetry.workflow_id": str(info.workflow_id),
+            "telemetry.workflow_run_id": str(info.workflow_run_id),
+            "telemetry.activity": str(info.activity_type),
+            "telemetry.attempt": info.attempt,
+        }
+    )
     return metadata
 
 
@@ -91,7 +101,7 @@ def payload_text(value: Any) -> str:
     return json.dumps(json_value(value), ensure_ascii=False, default=str)
 
 
-def set_span_messages(span, prefix: str, messages: Any) -> None:
+def set_span_messages(span: Span, prefix: str, messages: Any) -> None:
     batches = messages if isinstance(messages, list) else [messages]
     index = 0
     for batch in batches:
@@ -111,7 +121,7 @@ def set_span_messages(span, prefix: str, messages: Any) -> None:
 
 
 @contextmanager
-def agent_trace(stage: str, model_name: str, input_payload: Any):
+def agent_trace(stage: str, model_name: str, input_payload: Any) -> Iterator[Span | None]:
     provider = current_provider()
     if provider is None:
         yield None
@@ -130,7 +140,7 @@ def agent_trace(stage: str, model_name: str, input_payload: Any):
 
 
 @contextmanager
-def tool_trace(tool_name: str, input_payload: Any = None):
+def tool_trace(tool_name: str, input_payload: Any = None) -> Iterator[Span | None]:
     provider = current_provider()
     if provider is None:
         yield None
@@ -149,7 +159,7 @@ def tool_trace(tool_name: str, input_payload: Any = None):
 
 
 @contextmanager
-def activity_trace(arguments: Any, info: Any):
+def activity_trace(arguments: Any, info: Any) -> Iterator[Span | None]:
     provider = current_provider()
     if provider is None:
         yield None
@@ -167,20 +177,20 @@ def activity_trace(arguments: Any, info: Any):
 
 
 class PhoenixUsageCallbackHandler(UsageMetadataCallbackHandler):
-    def __init__(self, stage: str, model_name: str, provider=None):
+    def __init__(self, stage: str, model_name: str, provider: TracerProvider | None = None):
         super().__init__()
         self.stage = stage
         self.model_name = model_name
         self.provider = provider or current_provider()
-        self._spans = {}
+        self._spans: dict[Any, dict[str, Any]] = {}
 
-    def on_chat_model_start(self, serialized: dict, messages: list, **kwargs: Any) -> None:
+    def on_chat_model_start(self, serialized: dict[str, Any], messages: list[Any], **kwargs: Any) -> None:
         self._start(kwargs.get("run_id"), messages)
 
-    def on_llm_start(self, serialized: dict, prompts: list[str], **kwargs: Any) -> None:
+    def on_llm_start(self, serialized: dict[str, Any], prompts: list[str], **kwargs: Any) -> None:
         self._start(kwargs.get("run_id"), prompts)
 
-    def on_llm_end(self, response, **kwargs: Any) -> None:
+    def on_llm_end(self, response: Any, **kwargs: Any) -> None:
         super().on_llm_end(response, **kwargs)
         context = self._spans.pop(kwargs.get("run_id"), None)
         if context is None:
@@ -208,7 +218,7 @@ class PhoenixUsageCallbackHandler(UsageMetadataCallbackHandler):
         span.set_status(Status(StatusCode.ERROR, type(error).__name__))
         context["manager"].__exit__(type(error), error, error.__traceback__)
 
-    def _start(self, run_id, input_messages: Any) -> None:
+    def _start(self, run_id: Any, input_messages: Any) -> None:
         if self.provider is None or run_id is None or run_id in self._spans:
             return
         tracer = self.provider.get_tracer("parser_agent")
@@ -218,10 +228,12 @@ class PhoenixUsageCallbackHandler(UsageMetadataCallbackHandler):
                 "openinference.span.kind": "LLM",
                 "llm.model_name": self.model_name,
                 "llm.provider": "openai-compatible",
-                "llm.invocation_parameters": json.dumps({
-                    "streaming": True,
-                    "temperature": 0,
-                }),
+                "llm.invocation_parameters": json.dumps(
+                    {
+                        "streaming": True,
+                        "temperature": 0,
+                    }
+                ),
                 "input.value": payload_text(input_messages),
                 **activity_metadata(self.stage),
             },
@@ -231,8 +243,8 @@ class PhoenixUsageCallbackHandler(UsageMetadataCallbackHandler):
         self._spans[run_id] = {"manager": manager, "span": span}
 
 
-def response_usage(response) -> tuple[dict[str, Any], str | None]:
-    model_name = None
+def response_usage(response: Any) -> tuple[dict[str, Any], str | None]:
+    model_name: str | None = None
     try:
         generation = response.generations[0][0]
         message = generation.message
@@ -252,7 +264,7 @@ def response_usage(response) -> tuple[dict[str, Any], str | None]:
     return usage, model_name
 
 
-def set_usage_attributes(span, usage: dict[str, Any]) -> None:
+def set_usage_attributes(span: Span, usage: dict[str, Any]) -> None:
     input_tokens = usage.get("input_tokens")
     output_tokens = usage.get("output_tokens")
     total_tokens = usage.get("total_tokens")

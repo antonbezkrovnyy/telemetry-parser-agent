@@ -16,8 +16,5 @@ class SearchActivity:
         latest = self.registry.latest()
         return CandidateSet(
             query=interpretation.search_query,
-            candidates=[
-                CandidateReference(family_id=item["family_id"], revision=item["revision"])
-                for item in latest
-            ],
+            candidates=[CandidateReference(family_id=item["family_id"], revision=item["revision"]) for item in latest],
         )

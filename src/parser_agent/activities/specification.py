@@ -46,13 +46,15 @@ class SpecificationActivity:
             "are outside parser scope. "
             "If a review contains specification issues, correct those issues in the complete specification."
         )
-        human = "\n".join([
-            observation.model_dump_json(),
-            interpretation.model_dump_json(),
-            decision.model_dump_json(),
-            previous_specification.model_dump_json() if previous_specification else "null",
-            review.model_dump_json() if review else "null",
-        ])
+        human = "\n".join(
+            [
+                observation.model_dump_json(),
+                interpretation.model_dump_json(),
+                decision.model_dump_json(),
+                previous_specification.model_dump_json() if previous_specification else "null",
+                review.model_dump_json() if review else "null",
+            ]
+        )
         specification = invoke_json(
             self.model,
             system,

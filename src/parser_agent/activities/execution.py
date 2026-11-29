@@ -1,6 +1,13 @@
 from temporalio import activity
 
-from parser_agent.contracts import CandidateEvidence, CandidateSet, InitialInterpretation, ParserDefinition, RawObservation, RecordField
+from parser_agent.contracts import (
+    CandidateEvidence,
+    CandidateSet,
+    InitialInterpretation,
+    ParserDefinition,
+    RawObservation,
+    RecordField,
+)
 from parser_agent.evaluation import assess_candidate
 from parser_agent.registry import Registry
 
@@ -22,14 +29,14 @@ class ExecutionActivity:
             if record is None:
                 continue
             parser = ParserDefinition.model_validate(record["parser"])
-            record_schema = [
-                RecordField.model_validate(field) for field in record["record_schema"]
-            ]
-            results.append(assess_candidate(
-                reference.model_copy(update={"revision_id": record["revision_id"]}),
-                parser,
-                record_schema,
-                observation.raw,
-                interpretation,
-            ))
+            record_schema = [RecordField.model_validate(field) for field in record["record_schema"]]
+            results.append(
+                assess_candidate(
+                    reference.model_copy(update={"revision_id": record["revision_id"]}),
+                    parser,
+                    record_schema,
+                    observation.raw,
+                    interpretation,
+                )
+            )
         return results

@@ -1,4 +1,4 @@
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -125,7 +125,7 @@ class ParserDefinition(ContractModel):
     constraints: list[FieldConstraint] = Field(default_factory=list)
 
     @model_validator(mode="after")
-    def check_mode(self):
+    def check_mode(self) -> Self:
         if self.kind == "grok" and (not self.layers or self.stages):
             raise ValueError("Grok requires layers and forbids stages")
         if self.kind == "pipeline" and (not self.stages or self.layers or self.patterns):
@@ -140,7 +140,7 @@ class ProvenanceSegment(ContractModel):
     output_end: int = Field(ge=0)
 
     @model_validator(mode="after")
-    def check_order(self):
+    def check_order(self) -> Self:
         if self.input_end < self.input_start or self.output_end < self.output_start:
             raise ValueError("provenance segment end must not precede start")
         return self
@@ -157,7 +157,7 @@ class CaptureSpan(ContractModel):
     segments: list[ProvenanceSegment] = Field(default_factory=list)
 
     @model_validator(mode="after")
-    def check_order(self):
+    def check_order(self) -> Self:
         if self.end < self.start or self.byte_end < self.byte_start:
             raise ValueError("capture span end must not precede start")
         return self
@@ -312,7 +312,7 @@ class RevisionPlan(ContractModel):
     verification: VerificationReport
 
     @model_validator(mode="after")
-    def assign_revision_id(self):
+    def assign_revision_id(self) -> Self:
         content = {
             "parser": self.parser.model_dump(mode="json"),
             "specification": self.specification.model_dump(mode="json"),

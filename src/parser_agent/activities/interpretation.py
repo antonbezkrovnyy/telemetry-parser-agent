@@ -35,11 +35,13 @@ class InterpretationActivity:
             "Build search_query from event meaning rather than noisy values. "
             "If a previous review has analysis issues, correct those issues without repeating confirmed work."
         )
-        human = "\n".join([
-            observation.model_dump_json(),
-            previous_analysis.model_dump_json() if previous_analysis else "null",
-            review.model_dump_json() if review else "null",
-        ])
+        human = "\n".join(
+            [
+                observation.model_dump_json(),
+                previous_analysis.model_dump_json() if previous_analysis else "null",
+                review.model_dump_json() if review else "null",
+            ]
+        )
         analysis = invoke_json(
             self.model,
             system,

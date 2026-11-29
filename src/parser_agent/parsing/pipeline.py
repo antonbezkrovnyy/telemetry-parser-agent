@@ -2,7 +2,6 @@ import csv
 import re
 from typing import Any
 
-from parser_agent.parsing import grok
 from parser_agent.contracts import (
     FieldConstraint,
     Observation,
@@ -12,6 +11,7 @@ from parser_agent.contracts import (
     RecordField,
 )
 from parser_agent.limits import input_size_error, stage_count_error
+from parser_agent.parsing import grok
 from parser_agent.parsing.cee import parse_cee
 from parser_agent.parsing.json_codec import parse_json
 from parser_agent.parsing.leef import parse_leef
@@ -19,7 +19,6 @@ from parser_agent.parsing.syslog import parse_syslog
 from parser_agent.parsing.transforms import decode_base64, decode_percent
 from parser_agent.parsing.xml_codec import parse_xml
 from parser_agent.provenance import absolute_spans, compose_input_map, relative_span
-
 
 EXTENSION_KEY_RE = re.compile(r"([A-Za-z][A-Za-z0-9_]*)=")
 CEF_HEADER_FIELDS = (
@@ -32,13 +31,13 @@ CEF_HEADER_FIELDS = (
 )
 
 
-def failure(raw: str, error: str) -> dict:
+def failure(raw: str, error: str) -> dict[str, Any]:
     return {"ok": False, "fields": {}, "spans": [], "residual": raw, "error": error}
 
 
 def split_cef_header_spans(raw: str) -> list[tuple[str, int, int]]:
     parts = []
-    current = []
+    current: list[str] = []
     start = 0
     index = 0
     while index < len(raw):
@@ -108,6 +107,7 @@ def parse_cef_extension_details(extension: str) -> tuple[dict[str, str], list[tu
                 position += 1
             if position == len(extension):
                 raise ValueError(f"unterminated_quoted_value:{key}")
+            value_end = position
             value = extension[value_start:position]
             position += 1
             if position < len(extension) and not extension[position].isspace():
@@ -141,7 +141,7 @@ def parse_cef_extension(extension: str) -> dict[str, str]:
     return parse_cef_extension_details(extension)[0]
 
 
-def parse_cef(raw: str) -> dict:
+def parse_cef(raw: str) -> dict[str, Any]:
     if not raw.startswith("CEF:"):
         return failure(raw, "invalid_cef_prefix: ожидается CEF:<version>")
     parts = split_cef_header_spans(raw)
@@ -178,14 +178,14 @@ def delimited_params(params: dict[str, Any], allowed: set[str]) -> str | None:
         if name in params and (not isinstance(params[name], str) or len(params[name]) != 1):
             return f"invalid_param:{name}:ожидается один символ"
     for name in ("quotechar", "escapechar"):
-        if name in params and params[name] is not None and (
-            not isinstance(params[name], str) or len(params[name]) != 1
+        if (
+            name in params
+            and params[name] is not None
+            and (not isinstance(params[name], str) or len(params[name]) != 1)
         ):
             return f"invalid_param:{name}:ожидается один символ или null"
     for name in ("label_separator", "key_value_separator"):
-        if name in params and params[name] is not None and (
-            not isinstance(params[name], str) or not params[name]
-        ):
+        if name in params and params[name] is not None and (not isinstance(params[name], str) or not params[name]):
             return f"invalid_param:{name}:ожидается непустая строка или null"
     if "positional_prefix" in params and not isinstance(params["positional_prefix"], str):
         return "invalid_param:positional_prefix:ожидается строка"
@@ -203,19 +203,16 @@ def delimited_params(params: dict[str, Any], allowed: set[str]) -> str | None:
         if name in params and not isinstance(params[name], bool):
             return f"invalid_param:{name}:ожидается boolean"
     for name in ("expected_columns", "expected_pairs"):
-        if name in params and (
-            not isinstance(params[name], int) or isinstance(params[name], bool) or params[name] < 1
-        ):
+        if name in params and (not isinstance(params[name], int) or isinstance(params[name], bool) or params[name] < 1):
             return f"invalid_param:{name}:ожидается целое число >= 1"
     if "duplicate_policy" in params and (
-        not isinstance(params["duplicate_policy"], str)
-        or params["duplicate_policy"] not in {"error", "first", "last"}
+        not isinstance(params["duplicate_policy"], str) or params["duplicate_policy"] not in {"error", "first", "last"}
     ):
         return "invalid_param:duplicate_policy:ожидается error, first или last"
     if "positional_names" in params:
         names = params["positional_names"]
         if not isinstance(names, dict):
-            return "invalid_param:positional_names:ожидается объект {\"1\": \"field_name\"}"
+            return 'invalid_param:positional_names:ожидается объект {"1": "field_name"}'
         for index, field_name in names.items():
             if not isinstance(index, str) or not index.isdigit() or int(index) < 1:
                 return "invalid_param:positional_names:ключи должны быть номерами колонок начиная с 1"
@@ -230,16 +227,18 @@ def delimited_params(params: dict[str, Any], allowed: set[str]) -> str | None:
 
 def read_delimited_row(raw: str, delimiter: str, params: dict[str, Any]) -> list[str]:
     quotechar = params.get("quotechar", '"')
-    rows = list(csv.reader(
-        [raw],
-        delimiter=delimiter,
-        quotechar=quotechar,
-        escapechar=params.get("escapechar"),
-        doublequote=params.get("doublequote", True),
-        skipinitialspace=params.get("skipinitialspace", False),
-        strict=params.get("strict", True),
-        quoting=csv.QUOTE_NONE if quotechar is None else csv.QUOTE_MINIMAL,
-    ))
+    rows = list(
+        csv.reader(
+            [raw],
+            delimiter=delimiter,
+            quotechar=quotechar,
+            escapechar=params.get("escapechar"),
+            doublequote=params.get("doublequote", True),
+            skipinitialspace=params.get("skipinitialspace", False),
+            strict=params.get("strict", True),
+            quoting=csv.QUOTE_NONE if quotechar is None else csv.QUOTE_MINIMAL,
+        )
+    )
     if len(rows) != 1:
         raise ValueError(f"expected_one_record:actual={len(rows)}")
     return rows[0]
@@ -322,9 +321,9 @@ def decode_labeled_value(value: str, separator: str, params: dict[str, Any]) -> 
 
 def positional_key(params: dict[str, Any], index: int) -> str:
     if str(index) in params.get("positional_names", {}):
-        return params["positional_names"][str(index)]
+        return str(params["positional_names"][str(index)])
     if "field_names" in params:
-        return params["field_names"][index - 1]
+        return str(params["field_names"][index - 1])
     return f"{params.get('positional_prefix', 'column_')}{index}"
 
 
@@ -339,12 +338,25 @@ def assign_field(fields: dict[str, str], key: str, value: str, policy: str) -> s
     return None
 
 
-def parse_csv(raw: str, params: dict[str, Any]) -> dict:
+def parse_csv(raw: str, params: dict[str, Any]) -> dict[str, Any]:
     allowed = {
-        "delimiter", "quotechar", "escapechar", "doublequote", "skipinitialspace", "strict",
-        "label_separator", "positional_prefix", "positional_names", "field_names",
-        "strip_keys", "strip_values", "allow_positionals", "allow_empty_keys",
-        "allow_empty_fields", "expected_columns", "duplicate_policy",
+        "delimiter",
+        "quotechar",
+        "escapechar",
+        "doublequote",
+        "skipinitialspace",
+        "strict",
+        "label_separator",
+        "positional_prefix",
+        "positional_names",
+        "field_names",
+        "strip_keys",
+        "strip_values",
+        "allow_positionals",
+        "allow_empty_keys",
+        "allow_empty_fields",
+        "expected_columns",
+        "duplicate_policy",
     }
     param_error = delimited_params(params, allowed)
     if param_error:
@@ -367,8 +379,8 @@ def parse_csv(raw: str, params: dict[str, Any]) -> dict:
         return failure(raw, f"unexpected_columns:expected={params['expected_columns']}:actual={len(row)}")
     if "field_names" in params and len(row) != len(params["field_names"]):
         return failure(raw, f"field_names_mismatch:expected={len(params['field_names'])}:actual={len(row)}")
-    fields = {}
-    field_spans = {}
+    fields: dict[str, str] = {}
+    field_spans: dict[str, dict[str, Any]] = {}
     labeled = 0
     for index, cell in enumerate(row, 1):
         key = positional_key(params, index)
@@ -376,9 +388,7 @@ def parse_csv(raw: str, params: dict[str, Any]) -> dict:
         value_start, value_end = cell_spans[index - 1]
         if label_separator and label_separator in cell:
             key, value = cell.split(label_separator, 1)
-            value_start = labeled_value_start(
-                raw, value_start, value_end, label_separator, params.get("escapechar")
-            )
+            value_start = labeled_value_start(raw, value_start, value_end, label_separator, params.get("escapechar"))
             try:
                 value = decode_labeled_value(value, delimiter, params)
             except (csv.Error, ValueError) as error:
@@ -395,9 +405,7 @@ def parse_csv(raw: str, params: dict[str, Any]) -> dict:
         duplicate_error = assign_field(fields, key, value, duplicate_policy)
         if duplicate_error:
             return failure(raw, duplicate_error)
-        value_start, value_end = value_span(
-            raw, value_start, value_end, strip_values, params.get("quotechar", '"')
-        )
+        value_start, value_end = value_span(raw, value_start, value_end, strip_values, params.get("quotechar", '"'))
         if key not in field_spans or duplicate_policy == "last":
             field_spans[key] = relative_span(key, raw, value_start, value_end, "csv", False)
     return {
@@ -410,12 +418,24 @@ def parse_csv(raw: str, params: dict[str, Any]) -> dict:
     }
 
 
-def parse_kv(raw: str, params: dict[str, Any]) -> dict:
+def parse_kv(raw: str, params: dict[str, Any]) -> dict[str, Any]:
     allowed = {
-        "pair_separator", "key_value_separator", "quotechar", "escapechar", "doublequote",
-        "skipinitialspace", "strict", "positional_prefix", "positional_names",
-        "strip_keys", "strip_values", "allow_positionals", "allow_empty_keys",
-        "allow_empty_values", "expected_pairs", "duplicate_policy",
+        "pair_separator",
+        "key_value_separator",
+        "quotechar",
+        "escapechar",
+        "doublequote",
+        "skipinitialspace",
+        "strict",
+        "positional_prefix",
+        "positional_names",
+        "strip_keys",
+        "strip_values",
+        "allow_positionals",
+        "allow_empty_keys",
+        "allow_empty_values",
+        "expected_pairs",
+        "duplicate_policy",
     }
     param_error = delimited_params(params, allowed)
     if param_error:
@@ -436,8 +456,8 @@ def parse_kv(raw: str, params: dict[str, Any]) -> dict:
         return failure(raw, f"invalid_kv:{error}")
     if "expected_pairs" in params and len(row) != params["expected_pairs"]:
         return failure(raw, f"unexpected_pairs:expected={params['expected_pairs']}:actual={len(row)}")
-    fields = {}
-    field_spans = {}
+    fields: dict[str, str] = {}
+    field_spans: dict[str, dict[str, Any]] = {}
     positional = 0
     for index, cell in enumerate(row, 1):
         value_start, value_end = cell_spans[index - 1]
@@ -465,9 +485,7 @@ def parse_kv(raw: str, params: dict[str, Any]) -> dict:
         duplicate_error = assign_field(fields, key, value, duplicate_policy)
         if duplicate_error:
             return failure(raw, duplicate_error)
-        value_start, value_end = value_span(
-            raw, value_start, value_end, strip_values, params.get("quotechar", '"')
-        )
+        value_start, value_end = value_span(raw, value_start, value_end, strip_values, params.get("quotechar", '"'))
         if key not in field_spans or duplicate_policy == "last":
             field_spans[key] = relative_span(key, raw, value_start, value_end, "kv", False)
     return {
@@ -480,7 +498,7 @@ def parse_kv(raw: str, params: dict[str, Any]) -> dict:
     }
 
 
-def try_parse(codec: str, raw: str, params: dict[str, Any] | None = None) -> dict:
+def try_parse(codec: str, raw: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
     size_error = input_size_error(raw)
     if size_error:
         return failure(raw, size_error)
@@ -523,7 +541,12 @@ def try_parse(codec: str, raw: str, params: dict[str, Any] | None = None) -> dic
     return failure(raw, f"unsupported_codec:{codec}:expected=grok|cef|csv|kv|json|xml|leef|cee|syslog|base64|percent")
 
 
-def source_value(stages: list[PipelineStage], index: int, raw: str, context: dict) -> tuple[str | None, str | None]:
+def source_value(
+    stages: list[PipelineStage],
+    index: int,
+    raw: str,
+    context: dict[str, str],
+) -> tuple[str | None, str | None]:
     stage = stages[index]
     if index == 0:
         if stage.source != "raw":
@@ -532,7 +555,7 @@ def source_value(stages: list[PipelineStage], index: int, raw: str, context: dic
     prefix = f"stages.{stages[index - 1].name}.fields."
     if not stage.source.startswith(prefix):
         return None, f"invalid_source:{stage.source}:ожидается {prefix}<field>"
-    field = stage.source[len(prefix):]
+    field = stage.source[len(prefix) :]
     if not field or "." in field:
         return None, f"invalid_source_field:{field}:укажите непосредственное поле предыдущей стадии"
     value = context.get(field)
@@ -541,7 +564,7 @@ def source_value(stages: list[PipelineStage], index: int, raw: str, context: dic
     return value, None
 
 
-def execute_pipeline(stages: list[PipelineStage], raw: str) -> dict:
+def execute_pipeline(stages: list[PipelineStage], raw: str) -> dict[str, Any]:
     stage_error = stage_count_error(len(stages))
     if stage_error:
         return {
@@ -574,12 +597,12 @@ def execute_pipeline(stages: list[PipelineStage], raw: str) -> dict:
             "residual": raw,
             "error": "invalid_arguments: stages должен содержать хотя бы одну стадию",
         }
-    captures = {}
-    spans = []
-    context = {}
-    context_spans = []
-    context_map = []
-    trace = []
+    captures: dict[str, str] = {}
+    spans: list[dict[str, Any]] = []
+    context: dict[str, str] = {}
+    context_spans: list[dict[str, Any]] = []
+    context_map: list[dict[str, Any]] = []
+    trace: list[dict[str, Any]] = []
     current = raw
     char_offset = 0
     byte_offset = 0
@@ -596,7 +619,7 @@ def execute_pipeline(stages: list[PipelineStage], raw: str) -> dict:
                 "error": f"duplicate_stage_name:{stage.name}",
             }
         stage_names.add(stage.name)
-        current, source_error = source_value(stages, index, raw, context)
+        source_input, source_error = source_value(stages, index, raw, context)
         if source_error:
             trace.append({"stage": stage.name, "codec": stage.codec, "status": "error", "error": source_error})
             return {
@@ -605,9 +628,10 @@ def execute_pipeline(stages: list[PipelineStage], raw: str) -> dict:
                 "spans": spans,
                 "trace": trace,
                 "failed_layer": stage.name,
-                "residual": current or raw,
+                "residual": source_input or raw,
                 "error": source_error,
             }
+        current = source_input or ""
         source_span = None
         if index > 0:
             source_field = stage.source.rsplit(".fields.", 1)[1]
@@ -639,14 +663,16 @@ def execute_pipeline(stages: list[PipelineStage], raw: str) -> dict:
             raw,
             input_map,
         )
-        trace.append({
-            "stage": stage.name,
-            "codec": stage.codec,
-            "source": stage.source,
-            "status": "ok" if result["ok"] else "error",
-            "fields_extracted": len(result["fields"]),
-            "error": result["error"],
-        })
+        trace.append(
+            {
+                "stage": stage.name,
+                "codec": stage.codec,
+                "source": stage.source,
+                "status": "ok" if result["ok"] else "error",
+                "fields_extracted": len(result["fields"]),
+                "error": result["error"],
+            }
+        )
         if not result["ok"]:
             return {
                 "ok": False,
@@ -659,12 +685,10 @@ def execute_pipeline(stages: list[PipelineStage], raw: str) -> dict:
             }
         spans.extend(stage_spans)
         collision = {
-            name
-            for name in captures.keys() & result["fields"].keys()
-            if captures[name] != result["fields"][name]
+            name for name in captures.keys() & result["fields"].keys() if captures[name] != result["fields"][name]
         }
-        source_field = stage.source.rsplit(".fields.", 1)[-1] if index > 0 else None
-        blocking_collision = collision - {source_field}
+        shadowed_source_field = stage.source.rsplit(".fields.", 1)[-1] if index > 0 else None
+        blocking_collision = collision - {shadowed_source_field}
         if blocking_collision:
             error = f"stage_field_collision:{stage.name}:{sorted(blocking_collision)}"
             return {
@@ -706,8 +730,8 @@ def evaluate_observations(
     record_schema: list[RecordField],
     observations: list[Observation],
     constraints: list[FieldConstraint] | None = None,
-) -> dict:
-    results = []
+) -> dict[str, Any]:
+    results: list[dict[str, Any]] = []
     for index, observation in enumerate(observations, 1):
         parser_result = ParserResult.model_validate(execute_pipeline(stages, observation.raw))
         validation = grok.validate_result(parser_result, record_schema, constraints)
@@ -716,15 +740,17 @@ def evaluate_observations(
             actual = parser_result.captures.get(name)
             if actual != str(expected):
                 issues.append(f"capture_mismatch:{name}:expected={expected}:actual={actual}")
-        results.append({
-            "observation": index,
-            "ok": not issues,
-            "captures": parser_result.captures,
-            "spans": [span.model_dump(mode="json") for span in parser_result.spans],
-            "residual": parser_result.residual,
-            "failed_layer": parser_result.failed_layer,
-            "issues": issues,
-        })
+        results.append(
+            {
+                "observation": index,
+                "ok": not issues,
+                "captures": parser_result.captures,
+                "spans": [span.model_dump(mode="json") for span in parser_result.spans],
+                "residual": parser_result.residual,
+                "failed_layer": parser_result.failed_layer,
+                "issues": issues,
+            }
+        )
     return {"ok": bool(results) and all(item["ok"] for item in results), "results": results}
 
 
@@ -734,7 +760,7 @@ def evaluate_candidate(
     observations: list[Observation],
     baseline: ParserBaseline | None,
     constraints: list[FieldConstraint] | None = None,
-) -> dict:
+) -> dict[str, Any]:
     candidate = evaluate_observations(stages, record_schema, observations, constraints)
     result = {"ok": candidate["ok"], "candidate": candidate}
     if baseline:
@@ -752,28 +778,32 @@ def evaluate_candidate(
     return result
 
 
-def probe_format(raw: str) -> dict:
+def probe_format(raw: str) -> dict[str, Any]:
     size_error = input_size_error(raw)
     if size_error:
         return {"ok": False, "candidates": [], "evidence": {"error": size_error}}
-    candidates = []
-    errors = {}
+    candidates: list[dict[str, Any]] = []
+    errors: dict[str, Any] = {}
     cef = parse_cef(raw)
     if cef["ok"]:
-        candidates.append({
-            "format": "cef",
-            "evidence": {"cef_header_and_extension_valid": True, "fields": len(cef["fields"])},
-        })
+        candidates.append(
+            {
+                "format": "cef",
+                "evidence": {"cef_header_and_extension_valid": True, "fields": len(cef["fields"])},
+            }
+        )
     else:
         errors["cef_error"] = cef["error"]
     csv_params = {"delimiter": ",", "quotechar": '"', "label_separator": ":", "strip_values": True}
     csv_result = parse_csv(raw, csv_params)
     if csv_result["ok"] and len(csv_result["fields"]) > 1:
-        candidates.append({
-            "format": "csv",
-            "params": csv_params,
-            "evidence": csv_result["evidence"],
-        })
+        candidates.append(
+            {
+                "format": "csv",
+                "params": csv_params,
+                "evidence": csv_result["evidence"],
+            }
+        )
     else:
         errors["csv_error"] = csv_result["error"]
     kv_params = {
@@ -785,11 +815,13 @@ def probe_format(raw: str) -> dict:
     }
     kv_result = parse_kv(raw, kv_params)
     if kv_result["ok"] and len(kv_result["fields"]) > 1:
-        candidates.append({
-            "format": "kv",
-            "params": kv_params,
-            "evidence": kv_result["evidence"],
-        })
+        candidates.append(
+            {
+                "format": "kv",
+                "params": kv_params,
+                "evidence": kv_result["evidence"],
+            }
+        )
     else:
         errors["kv_error"] = kv_result["error"]
     return {"ok": True, "candidates": candidates, "evidence": {} if candidates else errors}
