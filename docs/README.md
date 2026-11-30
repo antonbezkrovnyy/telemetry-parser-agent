@@ -24,6 +24,7 @@
 | 3 | `execution.run` | [Исполнение кандидатов](stages/03-execution.md) | Детерминированный код + БД |
 | 3a, условно | `coverage.bind` | [Семантическая привязка coverage](stages/03a-coverage.md) | ReAct + детерминированная проверка + БД reads |
 | 4 | `decision.run` | [Выбор решения](stages/04-decision.md) | Детерминированный код |
+| 4a, условно | `research.run` | [ReAct baseline research](stages/04a-research.md) | ReAct + LLM + read/execute/evaluate tools |
 | 5, условно | `registry.baseline` | [Загрузка baseline](stages/05-baseline.md) | Детерминированный код + БД |
 | 6 | `specification.run` | [Семантическая спецификация](stages/06-specification.md) | ReAct + LLM + tools |
 | 7, до 3 раз | `construction.run` | [Конструирование](stages/07-construction.md) | ReAct + LLM + tools |
@@ -34,7 +35,7 @@
 | 10 | `registry.save` | [Сохранение ревизии](stages/10-registry-save.md) | БД + embeddings |
 | 11 | `acceptance.reuse` / `create` / `unknown` | [Формирование результата](stages/11-acceptance.md) | Детерминированный код + БД |
 
-`registry.baseline` вызывается только для `extend_layer` и `new_variant`. Для `reuse` и `unknown` этапы спецификации, конструирования, проверки и сохранения пропускаются.
+`registry.baseline` вызывается только для `extend_layer` и `new_variant`, включая baseline, выбранный ReAct `research.run`. Для `reuse` и `unknown` этапы спецификации, конструирования, проверки и сохранения пропускаются. Actionable ResearchProposal заменяет specification+construction на текущей итерации, но не verification/review/classify/save.
 
 ## Основные утверждения о системе
 

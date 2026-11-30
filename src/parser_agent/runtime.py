@@ -9,6 +9,7 @@ from parser_agent.activities import (
     ExecutionActivity,
     InterpretationActivity,
     RegistryActivity,
+    ResearchActivity,
     ReviewActivity,
     RevisionActivity,
     SearchActivity,
@@ -32,6 +33,7 @@ def build_activities(
     execution = ExecutionActivity(registry)
     coverage = CoverageActivity(language_model, registry)
     decision = DecisionActivity()
+    research = ResearchActivity(language_model, registry)
     specification = SpecificationActivity(language_model, registry)
     construction = ConstructionActivity(language_model, registry)
     verification = VerificationActivity(registry)
@@ -47,6 +49,7 @@ def build_activities(
         decision.run,
         decision.from_reuse_review,
         decision.classify,
+        research.run,
         specification.run,
         construction.run,
         verification.run,

@@ -18,7 +18,11 @@ class RegistryActivity:
         self.registry = registry
 
     @activity.defn(name="registry.baseline")
-    def baseline(self, reference: CandidateReference) -> ParserBaseline:
+    def baseline(
+        self,
+        reference: CandidateReference,
+        require_backward_compatibility: bool | None = False,
+    ) -> ParserBaseline:
         record = self.registry.get(reference.family_id, reference.revision)
         if record is None:
             raise StageFailure(
@@ -33,12 +37,18 @@ class RegistryActivity:
         return ParserBaseline(
             revision_id=record["revision_id"],
             kind=parser.kind,
+            require_backward_compatibility=bool(require_backward_compatibility),
             layers=parser.layers,
             patterns={pattern.name: pattern.definition for pattern in parser.patterns},
             stages=parser.stages,
             record_schema=record["record_schema"],
             observations=[
-                Observation(raw=raw) for raw in self.registry.baseline_evidence(reference.family_id, reference.revision)
+                Observation(raw=raw)
+                for raw in self.registry.baseline_evidence(
+                    reference.family_id,
+                    reference.revision,
+                    include_history=bool(require_backward_compatibility),
+                )
             ],
             constraints=parser.constraints,
         )

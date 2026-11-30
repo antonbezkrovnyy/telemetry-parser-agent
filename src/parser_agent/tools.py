@@ -348,6 +348,44 @@ def _registry_tools(registry: Registry) -> list[Any]:
         return {"ok": record is not None, "family": record}
 
     @tool
+    def get_parser_baseline(
+        family_id: Annotated[str, Field(min_length=1)],
+        revision: Annotated[int | None, Field(ge=1, description="Exact revision or latest when omitted")] = None,
+    ) -> dict[str, Any]:
+        """Return a compact baseline without prior verification, strategy, format features or pitfalls."""
+        record = registry.get(family_id, revision)
+        if record is None:
+            return {"ok": False, "family": None}
+        specification = record["specification"]
+        with registry.lock:
+            available_revisions = [
+                row[0]
+                for row in registry.connection.execute(
+                    "SELECT revision FROM parser_families WHERE family_id=? ORDER BY revision DESC",
+                    (family_id,),
+                ).fetchall()
+            ]
+        return {
+            "ok": True,
+            "family": {
+                "family_id": record["family_id"],
+                "revision": record["revision"],
+                "revision_id": record["revision_id"],
+                "available_revisions": available_revisions,
+                "parser": record["parser"],
+                "record_schema": record["record_schema"],
+                "evidence": registry.baseline_evidence(record["family_id"], record["revision"]),
+                "family_description": record["family_description"],
+                "parser_description": record["parser_description"],
+                "specification": {
+                    "essence": specification["essence"],
+                    "structure": specification["structure"],
+                    "record_schema": specification["record_schema"],
+                },
+            },
+        }
+
+    @tool
     def get_parser_research(
         family_id: Annotated[str, Field(min_length=1)],
         revision: Annotated[int, Field(ge=1)],
@@ -426,6 +464,7 @@ def _registry_tools(registry: Registry) -> list[Any]:
         semantic_search_parsers,
         list_parser_families,
         get_parser_family,
+        get_parser_baseline,
         get_parser_research,
         get_grok_pattern,
         search_grok_patterns,
@@ -466,11 +505,28 @@ def _save_grok_tool(registry: Registry) -> Any:
 
 
 def tools_for_stage(
-    stage: Literal["interpretation", "specification", "construction", "coverage", "review"],
+    stage: Literal["interpretation", "specification", "construction", "research", "coverage", "review"],
     registry: Registry,
 ) -> list[Any]:
     registry_tools = _registry_tools(registry)
-    shared = [current_time, locate_value, probe_format, try_parse, *registry_tools]
+    registry_by_name = {tool.name: tool for tool in registry_tools}
+    shared = [
+        current_time,
+        locate_value,
+        probe_format,
+        try_parse,
+        *(
+            registry_by_name[name]
+            for name in (
+                "get_grok_pattern",
+                "search_grok_patterns",
+                "semantic_search_grok_patterns",
+                "list_open_feedback",
+                "get_feedback",
+                "report_feedback",
+            )
+        ),
+    ]
     if web_search_enabled():
         shared.append(searxng_search if searxng_base_url() else duckduckgo_search)
     execution_tools = [
@@ -487,6 +543,24 @@ def tools_for_stage(
         return [probe_format, report_feedback]
     if stage == "specification":
         return [*shared, execute_grok, execute_grok_parser, validate_grok_result]
+    if stage == "research":
+        registry_by_name = {tool.name: tool for tool in registry_tools}
+        return [
+            locate_value,
+            probe_format,
+            try_parse,
+            *execution_tools,
+            *(
+                registry_by_name[name]
+                for name in (
+                    "get_parser_baseline",
+                    "get_parser_research",
+                    "get_grok_pattern",
+                    "search_grok_patterns",
+                    "semantic_search_grok_patterns",
+                )
+            ),
+        ]
     if stage == "coverage":
         registry_by_name = {tool.name: tool for tool in registry_tools}
         return [

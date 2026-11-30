@@ -14,6 +14,7 @@ from parser_agent.contracts import (
     RawObservation,
     ResearchDecision,
     ResearchOutcome,
+    ResearchProposal,
     ReviewReport,
     ReviewRequest,
     RevisionPlan,
@@ -125,6 +126,15 @@ STAGES = {
             ResearchDecision,
         ),
         StageDefinition(
+            "research.run",
+            (
+                argument("observation", RawObservation),
+                argument("interpretation", InitialInterpretation),
+                argument("evidence", list[CandidateEvidence]),
+            ),
+            ResearchProposal,
+        ),
+        StageDefinition(
             "specification.run",
             (
                 argument("observation", RawObservation),
@@ -184,7 +194,14 @@ STAGES = {
             ),
             RevisionPlan,
         ),
-        StageDefinition("registry.baseline", (argument("reference", CandidateReference),), ParserBaseline),
+        StageDefinition(
+            "registry.baseline",
+            (
+                argument("reference", CandidateReference),
+                argument("require_backward_compatibility", bool | None, True),
+            ),
+            ParserBaseline,
+        ),
         StageDefinition("registry.save", (argument("plan", RevisionPlan),), StoredRevision),
         StageDefinition(
             "acceptance.reuse",

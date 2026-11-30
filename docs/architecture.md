@@ -18,7 +18,7 @@
 
 1. **Temporal workflow** — детерминированный порядок, ветвления, лимиты и repair routing.
 2. **Activities** — БД, сеть, модель, Grok/pipeline и другие побочные эффекты.
-3. **ReAct agents** — analysis, semantic coverage binding, specification, construction и независимый review с native tools.
+3. **ReAct agents** — analysis, semantic coverage binding, baseline research, specification, construction и независимый review с native tools.
 4. **Детерминированная evaluation** — offsets, materialized record, coverage, constraints, diff и evidence.
 
 Workflow не выполняет I/O напрямую. Все activities синхронные и работают через ThreadPoolExecutor. Worker использует Pydantic converter и ActivityLoggingInterceptor.
@@ -38,6 +38,10 @@ flowchart TD
     VR --> RR[review.run]
     RR -->|accepted| AR[acceptance.reuse + evidence]
     RR -->|rejected| DR[decision.from_reuse_review]
+    D -->|research| RES[research.run]
+    RES -->|unknown| U
+    RES -->|proposal| RB[registry.baseline если указан]
+    RB --> V
     D -->|new/extend/variant| B{Нужен baseline?}
     DR --> B
     B -->|да| BL[registry.baseline]
@@ -92,7 +96,7 @@ Provenance для decoded sources строится через композици
 
 ## Два решения на разных фазах
 
-`decision.run` выбирает предварительную ветку до конструирования. `extend_layer` на этой фазе — гипотеза. Если один parser успешно исполнен, имеет доказанное coverage и только required_output_contract_mismatch, выбирается new_variant с baseline даже при unrelated uncertainties; прочие coverage failures этого обхода не имеют. Если у всех кандидатов captures пусты, выбирается new_family с сохранением uncertainties; partial capture по-прежнему приводит к unknown.
+`decision.run` выбирает предварительную ветку до конструирования. `extend_layer` на этой фазе — гипотеза. Если один parser успешно исполнен, имеет доказанное coverage и только required_output_contract_mismatch, выбирается new_variant с baseline даже при unrelated uncertainties; прочие coverage failures этого обхода не имеют. Ясный одиночный candidate без uncertainties может использовать legacy new_variant/extend_layer/new_family. Остальные несовпадения направляются в ReAct `research.run`: никаких static-token сопоставлений или highest-score baseline. ResearchProposal содержит decision/specification/candidate либо только unknown. Runner проверяет baseline в SQLite, соответствие decision/reference и дословную RAW. Proposal заменяет specification+construction на одной итерации; затем обязательны verification/review/classify/save, а parser repairs возвращаются в construction.
 
 После успешной verification/review `decision.classify` сравнивает кандидата с baseline:
 
@@ -116,7 +120,7 @@ ReviewIssue.area направляет следующую итерацию:
 - specification → specification;
 - parser → construction.
 
-Детерминированные verification issues с source/observed contract сразу создают specification repair, не дожидаясь reviewer. После rejected alias reuse bound observed names вне старой schema заранее запускают specification до первого construction, чтобы не расходовать отдельный поздний repair цикл.
+Детерминированные verification issues с source/observed contract, unmaterialized dynamic field и unproven optional field сразу создают specification repair, не дожидаясь reviewer. После rejected alias reuse bound observed names вне старой schema заранее запускают specification до первого construction, чтобы не расходовать отдельный поздний repair цикл.
 
 ## Лимиты
 

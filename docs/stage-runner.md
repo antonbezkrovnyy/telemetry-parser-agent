@@ -13,7 +13,7 @@ docker compose up -d
 uv run parser-agent-worker
 ```
 
-Worker регистрирует одновременно `ParserAgentWorkflow` и `StageWorkflow`, а также все 18 activities. Клиент и worker должны использовать одинаковые `TEMPORAL_ADDRESS`, namespace и task queue из `.env`.
+Worker регистрирует одновременно `ParserAgentWorkflow` и `StageWorkflow`, а также все 19 activities. Клиент и worker должны использовать одинаковые `TEMPORAL_ADDRESS`, namespace и task queue из `.env`.
 
 ## Команда
 

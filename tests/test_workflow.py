@@ -31,7 +31,9 @@ from parser_agent.contracts import (
     ParserDescription,
     RawObservation,
     RecordField,
+    ResearchDecision,
     ResearchOutcome,
+    ResearchProposal,
     ReviewIssue,
     ReviewReport,
     RevisionPlan,
@@ -246,14 +248,20 @@ def fake_factory(
     new_candidate: ParserCandidate,
     reviews: list[ReviewReport],
     binding_plan: CoverageBindingPlan | None = None,
+    research_proposal: ResearchProposal | list[ResearchProposal] | None = None,
 ) -> Callable[..., FakeAgent]:
     review_iter = iter(reviews)
+    research_iter = iter(research_proposal) if isinstance(research_proposal, list) else None
 
     def factory(model: Any, tools: Any, middleware: Any, system_prompt: str) -> FakeAgent:
         if "independent evidence analysis" in system_prompt:
             return FakeAgent(initial_analysis)
         if "Resolve observed-value coverage bindings" in system_prompt:
             return FakeAgent(binding_plan or CoverageBindingPlan())
+        if "Resolve ambiguous existing candidates" in system_prompt:
+            response = next(research_iter) if research_iter is not None else research_proposal
+            assert isinstance(response, ResearchProposal)
+            return FakeAgent(response)
         if "semantic event specification" in system_prompt:
             return FakeAgent(spec)
         if "Construct an executable parser" in system_prompt:
@@ -346,7 +354,7 @@ def test_reuse_review_routes_missing_semantics_to_analysis(tmp_path: Path, monke
         observed("dst_port", "22"),
         observed("hit_count", "1"),
     ]
-    seed(registry, "asa-4-106100", TRUNCATED, old_parser(), old_values)
+    seed(registry, "asa-4-106100", FULL, old_parser(), old_values)
     initial = analysis(FULL, old_values, incomplete=True)
     corrected = analysis(FULL, full_values)
     reviews = [
@@ -686,3 +694,172 @@ def test_repair_exhaustion_is_terminal_workflow_failure(tmp_path: Path, monkeypa
         assert registry.latest() == []
     finally:
         registry.close()
+
+
+def test_react_research_selects_baseline_and_skips_separate_stages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("EMBED_API_MODEL", "EMBED_API_BASE_URL", "EMBED_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    registry = Registry(tmp_path / "registry.db")
+    old_values = [observed("msg_id", "106100")]
+    values = [
+        observed("msg_id", "106100"),
+        observed("action", "denied"),
+        observed("protocol", "tcp"),
+        observed("src_ip", "131.9.85.43"),
+        observed("src_port", "14015"),
+        observed("dst_ip", "191.189.210.52"),
+        observed("dst_port", "22"),
+        observed("hit_count", "1"),
+    ]
+    seed(registry, "asa-4-106100", FULL, old_parser(), old_values)
+    current_analysis = analysis(FULL, values)
+    current_analysis.uncertainties = ["Baseline selection requires grammar research"]
+    spec = specification(values)
+    proposal = ResearchProposal(
+        decision=ResearchDecision(
+            kind="new_variant",
+            family_id="asa-4-106100",
+            revision=1,
+            baseline=CandidateReference(family_id="asa-4-106100", revision=1),
+            reason="The ReAct researcher selected the existing event family",
+        ),
+        specification=spec,
+        candidate=candidate(full_parser(), FULL, values),
+    )
+    factory = fake_factory(
+        current_analysis,
+        current_analysis,
+        spec,
+        candidate(full_parser(), FULL, values),
+        [
+            ReviewReport(
+                accepted=False,
+                summary="Candidate selection must be repeated",
+                issues=[
+                    ReviewIssue(
+                        area="candidate_selection",
+                        code="repeat_research",
+                        message="Repeat baseline research with corrected analysis",
+                    )
+                ],
+            ),
+            ReviewReport(accepted=True, summary="Research proposal is verified"),
+        ],
+        research_proposal=proposal,
+    )
+    calls: list[str] = []
+
+    def tracking_factory(model: Any, tools: Any, middleware: Any, system_prompt: str) -> FakeAgent:
+        if "Resolve ambiguous existing candidates" in system_prompt:
+            calls.append("research")
+        if "semantic event specification" in system_prompt:
+            calls.append("specification")
+        if "Construct an executable parser" in system_prompt:
+            calls.append("construction")
+        return factory(model, tools, middleware, system_prompt)
+
+    result = asyncio.run(execute_with_activities(settings(tmp_path), registry, FULL, tracking_factory))
+    assert result.status == "created"
+    assert result.family_id == "asa-4-106100"
+    assert result.revision == 2
+    assert calls == ["research", "research"]
+    assert registry.evidence_for("asa-4-106100", 2) == [FULL]
+    registry.close()
+
+
+def test_react_research_can_return_unknown_without_creating_revision(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("EMBED_API_MODEL", "EMBED_API_BASE_URL", "EMBED_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    registry = Registry(tmp_path / "registry.db")
+    old_values = [observed("msg_id", "106100")]
+    values = [
+        observed("msg_id", "106100"),
+        observed("action", "denied"),
+        observed("protocol", "tcp"),
+        observed("src_ip", "131.9.85.43"),
+        observed("src_port", "14015"),
+        observed("dst_ip", "191.189.210.52"),
+        observed("dst_port", "22"),
+        observed("hit_count", "1"),
+    ]
+    seed(registry, "asa-4-106100", FULL, old_parser(), old_values)
+    current_analysis = analysis(FULL, values)
+    current_analysis.uncertainties = ["Evidence is insufficient"]
+    proposal = ResearchProposal(decision=ResearchDecision(kind="unknown", reason="No baseline can be selected safely"))
+    factory = fake_factory(
+        current_analysis,
+        current_analysis,
+        specification(values),
+        candidate(full_parser(), FULL, values),
+        [],
+        research_proposal=proposal,
+    )
+    result = asyncio.run(execute_with_activities(settings(tmp_path), registry, FULL, factory))
+    assert result.status == "unknown"
+    assert result.reason == "No baseline can be selected safely"
+    assert registry.get("asa-4-106100", 2) is None
+    registry.close()
+
+
+def test_react_research_unknown_after_candidate_selection(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("EMBED_API_MODEL", "EMBED_API_BASE_URL", "EMBED_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    registry = Registry(tmp_path / "registry.db")
+    old_values = [observed("msg_id", "106100")]
+    values = [
+        observed("msg_id", "106100"),
+        observed("action", "denied"),
+        observed("protocol", "tcp"),
+        observed("src_ip", "131.9.85.43"),
+        observed("src_port", "14015"),
+        observed("dst_ip", "191.189.210.52"),
+        observed("dst_port", "22"),
+        observed("hit_count", "1"),
+    ]
+    seed(registry, "asa-4-106100", FULL, old_parser(), old_values)
+    current_analysis = analysis(FULL, values)
+    current_analysis.uncertainties = ["Candidate selection requires research"]
+    spec = specification(values)
+    actionable = ResearchProposal(
+        decision=ResearchDecision(
+            kind="new_variant",
+            family_id="asa-4-106100",
+            revision=1,
+            baseline=CandidateReference(family_id="asa-4-106100", revision=1),
+            reason="Initial research proposal",
+        ),
+        specification=spec,
+        candidate=candidate(full_parser(), FULL, values),
+    )
+    unknown = ResearchProposal(
+        decision=ResearchDecision(kind="unknown", reason="Repeated research found no safe baseline")
+    )
+    factory = fake_factory(
+        current_analysis,
+        current_analysis,
+        spec,
+        candidate(full_parser(), FULL, values),
+        [
+            ReviewReport(
+                accepted=False,
+                summary="Repeat candidate selection",
+                issues=[
+                    ReviewIssue(
+                        area="candidate_selection",
+                        code="repeat_research",
+                        message="Repeat research before acceptance",
+                    )
+                ],
+            )
+        ],
+        research_proposal=[actionable, unknown],
+    )
+    result = asyncio.run(execute_with_activities(settings(tmp_path), registry, FULL, factory))
+    assert result.status == "unknown"
+    assert result.reason == "Repeated research found no safe baseline"
+    assert registry.get("asa-4-106100", 2) is None
+    registry.close()

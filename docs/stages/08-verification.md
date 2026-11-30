@@ -75,7 +75,7 @@ Gate применяется и к новому candidate, и к reuse после
 - static values стабильны;
 - expected captures совпадают;
 - residual пуст;
-- baseline независимо исполняется на собственных observations/schema/constraints;
+- для extend_layer новый candidate со своими schema/constraints исполняется на объединённых historical observations; для new_variant прежний parser — на evidence выбранной ревизии;
 - baseline kind обязан совпадать.
 
 ## `verification.reuse`
@@ -127,7 +127,7 @@ Independently review a parser result or a proposed reuse. You did not construct 
 
 Особый порядок rejected alias reuse: если перепроверенный VerificationReport содержит binding, чьё observed_name отсутствует в старой record_schema, workflow сначала вызывает specification.run с прежней specification и review, затем обнуляет previous candidate/verification и только потом вызывает construction. Это предотвращает поздний отдельный specification repair после первого construction и сохраняет budget для финального review. Прямые same-named значения и отсутствие bindings такого вызова не инициируют.
 
-После accepted нового кандидата `decision.classify` вычисляет окончательный extend_layer/new_variant/new_family по diff. После accepted reuse acceptance записывает evidence ledger. При исчерпании лимитов ревизия не создаётся.
+После accepted нового кандидата `decision.classify` вычисляет окончательный extend_layer/new_variant/new_family по diff. После accepted reuse acceptance записывает evidence ledger. При исчерпании лимитов ревизия не создаётся. Коды `unmaterialized_dynamic_field` и `unproven_optional_field` направляются в specification repair: parser-only repair не может исправить устаревшую schema, скопированную из baseline.
 
 ## Полный реальный пример
 

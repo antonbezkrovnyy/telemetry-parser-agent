@@ -61,17 +61,7 @@ class DecisionActivity:
                     baseline=candidate.candidate,
                     reason="The existing grammar has proven coverage, but the required output contract changed",
                 )
-        if interpretation.uncertainties:
-            if all(not item.parser_result.captures for item in evidence):
-                return ResearchDecision(
-                    kind="new_family",
-                    reason="No candidate provides reusable captures; a new grammar is required",
-                )
-            return ResearchDecision(
-                kind="unknown",
-                reason="Existing candidates did not match and interpretation retains uncertainty",
-            )
-        if len(evidence) == 1:
+        if not interpretation.uncertainties and len(evidence) == 1:
             candidate = evidence[0]
             if candidate.candidate.family_id in interpretation.identifiers:
                 return ResearchDecision(
@@ -89,9 +79,13 @@ class DecisionActivity:
                     baseline=candidate.candidate,
                     reason="One existing family provides a partial grammar match",
                 )
+            return ResearchDecision(
+                kind="new_family",
+                reason="One candidate provides neither captures nor a reusable layer",
+            )
         return ResearchDecision(
-            kind="new_family",
-            reason="No candidate provides a safe reusable grammar",
+            kind="research",
+            reason="Existing candidates require ReAct baseline and grammar research",
         )
 
     @activity.defn(name="decision.from_reuse_review")

@@ -208,7 +208,7 @@ class CandidateEvidence(ContractModel):
     issues: list[str] = Field(default_factory=list)
 
 
-DecisionKind = Literal["reuse", "extend_layer", "new_variant", "new_family", "unknown"]
+DecisionKind = Literal["reuse", "extend_layer", "new_variant", "new_family", "research", "unknown"]
 
 
 class ResearchDecision(ContractModel):
@@ -236,6 +236,7 @@ class Observation(ContractModel):
 class ParserBaseline(ContractModel):
     revision_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     kind: Literal["grok", "pipeline"] = "grok"
+    require_backward_compatibility: bool = False
     layers: list[GrokLayer] = Field(default_factory=list)
     patterns: dict[str, str] = Field(default_factory=dict)
     stages: list[PipelineStage] = Field(default_factory=list)
@@ -267,6 +268,24 @@ class ParserCandidate(ContractModel):
     observations: list[Observation] = Field(min_length=1)
     family_description: FamilyDescription
     parser_description: ParserDescription
+
+
+class ResearchProposal(ContractModel):
+    decision: ResearchDecision
+    specification: SemanticSpecification | None = None
+    candidate: ParserCandidate | None = None
+
+    @model_validator(mode="after")
+    def check_proposal(self) -> Self:
+        if self.decision.kind == "unknown":
+            if self.specification is not None or self.candidate is not None:
+                raise ValueError("Unknown research forbids specification and candidate")
+            return self
+        if self.decision.kind not in {"extend_layer", "new_variant", "new_family"}:
+            raise ValueError("Research proposal requires extend_layer, new_variant, new_family or unknown")
+        if self.specification is None or self.candidate is None:
+            raise ValueError("Actionable research requires specification and candidate")
+        return self
 
 
 class VerificationReport(ContractModel):

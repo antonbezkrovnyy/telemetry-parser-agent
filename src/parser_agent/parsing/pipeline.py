@@ -766,6 +766,13 @@ def evaluate_candidate(
     if baseline:
         if baseline.kind != "pipeline":
             previous = {"ok": False, "issues": ["baseline_kind_must_be_pipeline"]}
+        elif baseline.require_backward_compatibility:
+            previous = evaluate_observations(
+                stages,
+                record_schema,
+                baseline.observations,
+                constraints,
+            )
         else:
             previous = evaluate_observations(
                 baseline.stages,

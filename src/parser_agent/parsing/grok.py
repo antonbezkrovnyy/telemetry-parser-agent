@@ -316,13 +316,22 @@ def evaluate_candidate(
     candidate = evaluate_observations(layers, patterns, record_schema, observations, constraints)
     result = {"ok": candidate["ok"], "candidate": candidate}
     if baseline:
-        previous = evaluate_observations(
-            baseline.layers,
-            baseline.patterns,
-            baseline.record_schema or record_schema,
-            baseline.observations,
-            baseline.constraints,
-        )
+        if baseline.require_backward_compatibility:
+            previous = evaluate_observations(
+                layers,
+                patterns,
+                record_schema,
+                baseline.observations,
+                constraints,
+            )
+        else:
+            previous = evaluate_observations(
+                baseline.layers,
+                baseline.patterns,
+                baseline.record_schema or record_schema,
+                baseline.observations,
+                baseline.constraints,
+            )
         result["baseline"] = previous
         result["ok"] = result["ok"] and previous["ok"]
     return result

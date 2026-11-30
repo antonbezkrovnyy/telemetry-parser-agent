@@ -236,6 +236,13 @@ def test_evaluate_candidate_empty_baseline_mismatch_and_pipeline_regression() ->
     regression = evaluate_candidate(pipeline, pipeline_schema, [Observation(raw="a=1")], baseline)
     assert not regression.ok
     assert "baseline_regression_failed" in regression.issues
+    compatible = baseline.model_copy(
+        update={
+            "require_backward_compatibility": True,
+            "observations": [Observation(raw="a=1")],
+        }
+    )
+    assert evaluate_candidate(pipeline, pipeline_schema, [Observation(raw="a=1")], compatible).ok
 
 
 def test_classify_change_covers_all_diff_outcomes() -> None:

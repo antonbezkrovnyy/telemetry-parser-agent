@@ -16,6 +16,7 @@ from parser_agent.contracts import (
     RawObservation,
     ResearchDecision,
     ResearchOutcome,
+    ResearchProposal,
     ReviewIssue,
     ReviewReport,
     ReviewRequest,
@@ -105,6 +106,19 @@ class ParserAgentWorkflow:
             verification = request.verification
             align_specification = self._needs_specification_alignment(request)
 
+        skip_construction = False
+        if decision.kind == "research":
+            proposal = await self._model_execute("research.run", [observation, analysis, evidence], ResearchProposal)
+            decision = proposal.decision
+            self._decision = decision.kind
+            if decision.kind == "unknown":
+                return await self._accept_unknown(observation, analysis, decision)
+            baseline = await self._load_baseline(decision)
+            coverage = self._coverage_for_decision(evidence, decision)
+            specification = cast(SemanticSpecification, proposal.specification)
+            candidate = cast(ParserCandidate, proposal.candidate)
+            skip_construction = True
+
         for repair_iteration in range(1, 4):
             self._repair_iteration = repair_iteration
             if review and any(issue.area in {"analysis", "candidate_selection"} for issue in review.issues):
@@ -117,7 +131,23 @@ class ParserAgentWorkflow:
                 if decision.kind == "unknown":
                     return await self._accept_unknown(observation, analysis, decision)
                 baseline = await self._load_baseline(decision)
-                if decision.kind == "reuse":
+                skip_construction = False
+                if decision.kind == "research":
+                    proposal = await self._model_execute(
+                        "research.run", [observation, analysis, evidence], ResearchProposal
+                    )
+                    decision = proposal.decision
+                    self._decision = decision.kind
+                    if decision.kind == "unknown":
+                        return await self._accept_unknown(observation, analysis, decision)
+                    baseline = await self._load_baseline(decision)
+                    coverage = self._coverage_for_decision(evidence, decision)
+                    specification = cast(SemanticSpecification, proposal.specification)
+                    candidate = cast(ParserCandidate, proposal.candidate)
+                    verification = None
+                    align_specification = False
+                    skip_construction = True
+                elif decision.kind == "reuse":
                     request, review = await self._review_reuse(observation, analysis, decision, evidence)
                     if review.accepted:
                         return await self._accept_reuse(decision, request)
@@ -147,21 +177,25 @@ class ParserAgentWorkflow:
                 candidate = None
                 verification = None
                 align_specification = False
+                skip_construction = False
 
-            candidate = await self._model_execute(
-                "construction.run",
-                [
-                    observation,
-                    analysis,
-                    specification,
-                    decision,
-                    baseline,
-                    candidate,
-                    verification,
-                    review,
-                ],
-                ParserCandidate,
-            )
+            if skip_construction:
+                skip_construction = False
+            else:
+                candidate = await self._model_execute(
+                    "construction.run",
+                    [
+                        observation,
+                        analysis,
+                        specification,
+                        decision,
+                        baseline,
+                        candidate,
+                        verification,
+                        review,
+                    ],
+                    ParserCandidate,
+                )
             verification = await self._execute(
                 "verification.run",
                 [observation, analysis, candidate, specification, baseline, coverage],
@@ -176,6 +210,8 @@ class ParserAgentWorkflow:
                             "contract_source_mismatch:",
                             "observed_field_not_declared:",
                             "required_output_contract_mismatch:",
+                            "unmaterialized_dynamic_field:",
+                            "unproven_optional_field:",
                         )
                     )
                 ]
@@ -265,7 +301,11 @@ class ParserAgentWorkflow:
     async def _load_baseline(self, decision: ResearchDecision) -> ParserBaseline | None:
         if decision.baseline is None:
             return None
-        return await self._execute("registry.baseline", [decision.baseline], ParserBaseline)
+        return await self._execute(
+            "registry.baseline",
+            [decision.baseline, decision.kind == "extend_layer"],
+            ParserBaseline,
+        )
 
     async def _review_reuse(
         self,

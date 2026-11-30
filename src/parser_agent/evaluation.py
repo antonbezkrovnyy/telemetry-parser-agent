@@ -515,7 +515,23 @@ def evaluate_candidate(
             report.ok = False
             report.issues.append("baseline_kind_mismatch")
             return report
-        if baseline.kind == "pipeline":
+        if baseline.require_backward_compatibility:
+            if baseline.kind == "pipeline":
+                previous = pipeline.evaluate_observations(
+                    parser.stages,
+                    record_schema,
+                    baseline.observations,
+                    parser.constraints,
+                )
+            else:
+                previous = grok.evaluate_observations(
+                    parser.layers,
+                    {pattern.name: pattern.definition for pattern in parser.patterns},
+                    record_schema,
+                    baseline.observations,
+                    parser.constraints,
+                )
+        elif baseline.kind == "pipeline":
             previous = pipeline.evaluate_observations(
                 baseline.stages,
                 baseline.record_schema or record_schema,

@@ -30,13 +30,13 @@
 | `summary` | непустая строка | Краткое описание события. |
 | `envelope` | `str | None` | Наблюдаемый конверт. |
 | `payload` | `str | None` | Наблюдаемое тело. |
-| `identifiers` | `list[str]` | Наблюдаемые идентификаторы для предварительного решения. |
-| `stable_identifiers` | `list[str]` | Только стабильные ключи события; используются для нового family id и positive/negative anchor coherence в verification. |
+| `identifiers` | `list[str]` | Наблюдаемые идентификаторы для предварительного решения и fallback при выборе baseline по static identifier. |
+| `stable_identifiers` | `list[str]` | Только стабильные ключи события; используются для нового family id, выбора единственного baseline по static identifier и positive/negative anchor coherence в verification. |
 | `observed_values` | `list[ObservedValue]` | Независимо наблюдаемые значения для coverage. |
 | `participants` | `list[str]` | Участники события. |
 | `action` | `str | None` | Действие. |
 | `result` | `str | None` | Результат действия. |
-| `uncertainties` | `list[str]` | При непустом списке и неуспешных кандидатах приводит к `unknown`. |
+| `uncertainties` | `list[str]` | При непустом списке и неуспешных кандидатах обычно направляет ветку в ReAct research; доказанный required-contract variant обрабатывается детерминированно. |
 | `search_query` | непустая строка | Запрос в `search.run`. |
 
 ### `ObservedValue` и `ValueOccurrence`
@@ -110,7 +110,7 @@ Runner требует exact equality, наличие компонента для
 
 ## Решение
 
-`DecisionKind = reuse | extend_layer | new_variant | new_family | unknown`.
+`DecisionKind = reuse | extend_layer | new_variant | new_family | research | unknown`. `research` — внутренняя ветка ReAct baseline research, а не терминальный результат.
 
 ### `ResearchDecision`
 
@@ -122,7 +122,17 @@ Runner требует exact equality, наличие компонента для
 | `baseline` | `CandidateReference | None` | Признак загрузки baseline. |
 | `reason` | непустая строка | Причина решения; попадает в feedback при unknown. |
 
-Pydantic не требует family_id/revision для конкретного kind; согласованность обеспечивает `DecisionActivity`.
+Pydantic не требует family_id/revision для конкретного kind; согласованность предварительного решения обеспечивает `DecisionActivity`, а выбранного ReAct baseline — `ResearchActivity`.
+
+### `ResearchProposal`
+
+| Поле | Тип | Назначение |
+|---|---|---|
+| `decision` | `ResearchDecision` | `extend_layer`, `new_variant`, `new_family` или `unknown`. |
+| `specification` | `SemanticSpecification | None` | Обязательна для actionable proposal, запрещена при unknown. |
+| `candidate` | `ParserCandidate | None` | Обязателен для actionable proposal, запрещён при unknown. |
+
+`reuse` и повторный `research` внутри proposal запрещены Pydantic validator. `ResearchActivity` дополнительно проверяет observed output contract, существование baseline в SQLite, совпадение family/revision с reference, отсутствие baseline у new_family и дословное совпадение первой candidate observation с исходной RAW.
 
 ## Семантическая спецификация
 
@@ -221,7 +231,7 @@ Pydantic не требует family_id/revision для конкретного ki
 
 ### `ParserBaseline`
 
-Содержит optional `revision_id`, `kind`, Grok `layers`, `patterns` в форме имя→definition, pipeline `stages`, прежние `record_schema`, `observations` и `constraints`. Если прежняя схема пуста, проверка использует схему кандидата.
+Содержит optional `revision_id`, `kind`, `require_backward_compatibility`, Grok `layers`, `patterns` в форме имя→definition, pipeline `stages`, прежние `record_schema`, `observations` и `constraints`. Флаг true задаётся только для extend_layer и выбирает объединённую историю evidence с исполнением нового candidate; false оставляет evidence выбранной ревизии для проверки прежнего parser при new_variant. Если прежняя схема пуста, проверка использует схему кандидата.
 
 ## Кандидат и проверка
 
@@ -244,7 +254,7 @@ Pydantic не требует family_id/revision для конкретного ki
 
 - `ok: bool` — кандидат и baseline успешны;
 - `candidate: list[dict]` — результат по каждому observation;
-- `baseline: list[dict]` — результаты прежнего parser;
+- `baseline: list[dict]` — для extend_layer результаты нового candidate на истории, для new_variant результаты прежнего parser на evidence выбранной ревизии;
 - `issues: list[str]` — общие причины вроде `candidate_validation_failed`, включая `payload_anchor_missing` и `payload_anchor_incoherent`.
 
 Детальные ошибки captures находятся внутри элементов `candidate`/`baseline`, а не только в верхнеуровневом `issues`. Anchor issues находятся на верхнем уровне: negative probe является отдельной проверкой согласованности, а не observation пользователя.

@@ -136,3 +136,25 @@ def test_baseline_evidence_is_bounded_but_full_ledger_is_preserved(
     assert baseline.observations[-1].raw == "raw-104"
     assert len(registry.evidence_for("family", 1)) == 105
     registry.close()
+
+
+def test_baseline_evidence_accumulates_family_history(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("EMBED_API_MODEL", "EMBED_API_BASE_URL", "EMBED_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    registry = Registry(tmp_path / "registry.db")
+    registry.save_revision(make_plan())
+    second = make_plan().model_copy(update={"revision": 2, "evidence": ["another"], "revision_id": None})
+    second.parser_description.summary = "Parser 2"
+    second = RevisionPlan.model_validate(second.model_dump())
+    registry.save_revision(second)
+    variant = RegistryActivity(registry).baseline(CandidateReference(family_id="family", revision=2))
+    assert [observation.raw for observation in variant.observations] == ["another"]
+    assert variant.require_backward_compatibility is False
+    baseline = RegistryActivity(registry).baseline(
+        CandidateReference(family_id="family", revision=2),
+        require_backward_compatibility=True,
+    )
+    assert [observation.raw for observation in baseline.observations] == ["event", "another"]
+    assert registry.evidence_for("family", 1) == ["event"]
+    assert registry.evidence_for("family", 2) == ["another"]
+    registry.close()

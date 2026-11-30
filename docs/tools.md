@@ -18,35 +18,36 @@
 
 `●` — инструмент доступен этапу. `◐` — доступен только при `PARSER_AGENT_ENABLE_WEB_SEARCH=true`.
 
-| Инструмент | Интерпретация | Спецификация | Конструирование | Coverage | Review |
-|---|:---:|:---:|:---:|:---:|:---:|
-| `current_time` | — | ● | ● | — | — |
-| `duckduckgo_search` | — | ◐ | ◐ | — | — |
-| `searxng_search` | — | ◐ | ◐ | — | — |
-| `locate_value` | — | ● | ● | ● | ● |
-| `probe_format` | ● | ● | ● | — | — |
-| `try_parse` | — | ● | ● | — | — |
-| `semantic_search_parser_families` | — | ● | ● | — | — |
-| `semantic_search_parsers` | — | ● | ● | — | — |
-| `get_grok_pattern` | — | ● | ● | — | ● |
-| `search_grok_patterns` | — | ● | ● | — | — |
-| `semantic_search_grok_patterns` | — | ● | ● | — | — |
-| `list_open_feedback` | — | ● | ● | — | — |
-| `get_feedback` | — | ● | ● | — | — |
-| `save_grok_pattern` | — | — | ● | — | — |
-| `list_parser_families` | — | ● | ● | — | — |
-| `get_parser_family` | — | ● | ● | ● | ● |
-| `get_parser_research` | — | ● | ● | ● | ● |
-| `report_feedback` | ● | ● | ● | — | — |
-| `execute_grok` | — | ● | ● | ● | ● |
-| `execute_grok_parser` | — | ● | ● | ● | ● |
-| `validate_grok_result` | — | ● | ● | ● | ● |
-| `evaluate_candidate` | — | — | ● | — | ● |
-| `execute_pipeline_parser` | — | — | ● | ● | ● |
-| `validate_pipeline_result` | — | — | ● | ● | ● |
-| `evaluate_pipeline_candidate` | — | — | ● | — | ● |
+| Инструмент | Интерпретация | Спецификация | Конструирование | Research | Coverage | Review |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|
+| `current_time` | — | ● | ● | — | — | — |
+| `duckduckgo_search` | — | ◐ | ◐ | — | — | — |
+| `searxng_search` | — | ◐ | ◐ | — | — | — |
+| `locate_value` | — | ● | ● | ● | ● | ● |
+| `probe_format` | ● | ● | ● | ● | — | — |
+| `try_parse` | — | ● | ● | ● | — | — |
+| `semantic_search_parser_families` | — | — | — | — | — | — |
+| `semantic_search_parsers` | — | — | — | — | — | — |
+| `get_grok_pattern` | — | ● | ● | ● | — | ● |
+| `search_grok_patterns` | — | ● | ● | ● | — | — |
+| `semantic_search_grok_patterns` | — | ● | ● | ● | — | — |
+| `list_open_feedback` | — | ● | ● | — | — | — |
+| `get_feedback` | — | ● | ● | — | — | — |
+| `save_grok_pattern` | — | — | ● | — | — | — |
+| `list_parser_families` | — | — | — | — | — | — |
+| `get_parser_family` | — | — | — | — | ● | ● |
+| `get_parser_baseline` | — | — | — | ● | — | — |
+| `get_parser_research` | — | — | — | ● | ● | ● |
+| `report_feedback` | ● | ● | ● | — | — | — |
+| `execute_grok` | — | ● | ● | ● | ● | ● |
+| `execute_grok_parser` | — | ● | ● | ● | ● | ● |
+| `validate_grok_result` | — | ● | ● | ● | ● | ● |
+| `evaluate_candidate` | — | — | ● | ● | — | ● |
+| `execute_pipeline_parser` | — | — | ● | ● | ● | ● |
+| `validate_pipeline_result` | — | — | ● | ● | ● | ● |
+| `evaluate_pipeline_candidate` | — | — | ● | ● | — | ● |
 
-Инструмента сохранения Family у модели нет. `report_feedback` доступен interpretation/specification/construction, а `save_grok_pattern` только construction. Coverage и review ничего не сохраняют и не имеют web/открытого поиска.
+Инструмента сохранения Family у модели нет. `report_feedback` доступен interpretation/specification/construction, а `save_grok_pattern` только construction. Research имеет focused read/execute/evaluate набор без registry-wide search/web/feedback и ничего не сохраняет в Grok/Family registry. Coverage и review также не имеют save tools и web/открытого поиска.
 
 ## Общие инструменты
 
@@ -142,6 +143,14 @@ get_parser_family(family_id: str, revision: int | None = None) -> dict
 ```
 
 Возвращает точную ревизию либо последнюю при `revision=null`. Ответ: `ok` и `family`; при отсутствии `ok=false`, `family=null`. Инструмент не выбрасывает `not_found` как исключение.
+
+### `get_parser_baseline`
+
+```python
+get_parser_baseline(family_id: str, revision: int | None = None) -> dict
+```
+
+Компактный research baseline: parser, record_schema, evidence, family/parser descriptions, `available_revisions` и specification только с essence/structure/record_schema. Список номеров позволяет точечно открыть историю без registry-wide search. Не возвращает прежние verification, strategy, format_features и pitfalls, чтобы не дублировать историю в ReAct context. При отсутствии ревизии возвращает `ok=false, family=null`.
 
 ### `get_parser_research`
 
@@ -286,7 +295,7 @@ evaluate_candidate(
 ) -> dict
 ```
 
-Для каждого Observation заново исполняет Grok, валидирует результат и сравнивает expected captures. При baseline независимо исполняет прежний parser на его собственных observations. Возвращает детальный dict, а не `VerificationReport` контракта workflow.
+Для каждого Observation заново исполняет Grok, валидирует результат и сравнивает expected captures. Для `extend_layer` новый candidate со своей schema/constraints дополнительно исполняется на всех historical observations. Для `new_variant` прежний parser исполняется на evidence выбранной ревизии, а candidate — на новых observations. Возвращает детальный dict, а не `VerificationReport` контракта workflow.
 
 ## Pipeline-инструменты
 

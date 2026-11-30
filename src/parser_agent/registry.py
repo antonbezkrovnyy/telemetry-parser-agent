@@ -221,8 +221,25 @@ class Registry:
             ).fetchone()
             return self._record(row) if row else None
 
-    def baseline_evidence(self, family_id: str, revision: int) -> list[str]:
-        evidence = self.evidence_for(family_id, revision)
+    def baseline_evidence(
+        self,
+        family_id: str,
+        revision: int,
+        include_history: bool = False,
+    ) -> list[str]:
+        with self.lock:
+            if include_history:
+                revisions = self.connection.execute(
+                    "SELECT revision FROM parser_families WHERE family_id=? AND revision<=? ORDER BY revision",
+                    (family_id, revision),
+                ).fetchall()
+            else:
+                revisions = [(revision,)]
+            evidence = list(
+                dict.fromkeys(
+                    raw for (revision_number,) in revisions for raw in self.evidence_for(family_id, revision_number)
+                )
+            )
         if len(evidence) <= BASELINE_EVIDENCE_LIMIT:
             return evidence
         step = (len(evidence) - 1) / (BASELINE_EVIDENCE_LIMIT - 1)

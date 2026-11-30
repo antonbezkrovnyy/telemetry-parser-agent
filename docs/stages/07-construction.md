@@ -34,7 +34,7 @@ Construct an executable parser candidate as a tool-using ReAct agent. Do not sav
 1. Первый Observation — исходный RAW без изменений.
 2. Expected captures содержат точные observed values.
 3. Исполнить parser через tools.
-4. Проверить result и вызвать evaluate candidate на observations/baseline.
+4. Проверить result и вызвать evaluate candidate на observations/baseline. Для `extend_layer` candidate обязан пройти всю историю под своей schema. Для `new_variant` candidate проверяется на новых observations, а прежний parser — на evidence выбранной ревизии; специализированный variant может не разбирать старые варианты благодаря historical fallback.
 5. Исправлять errors и ok=false внутри ReAct.
 6. Учитывать предыдущий VerificationReport и ReviewReport.
 7. Вернуть ParserCandidate, не ResearchOutcome и не сохранённую Family.

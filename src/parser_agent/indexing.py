@@ -52,7 +52,9 @@ class SemanticIndex:
     def search(self, query: str, entity_type: str = "family") -> CandidateSet:
         rows = self.connection.execute(
             "SELECT family_id, revision, family_description_json, parser_description_json "
-            "FROM parser_families ORDER BY revision DESC"
+            "FROM parser_families AS current WHERE revision = ("
+            "SELECT MAX(revision) FROM parser_families WHERE family_id = current.family_id"
+            ") ORDER BY revision DESC"
         ).fetchall()
         if not self.configured:
             terms = self._terms(query)

@@ -30,7 +30,7 @@
 - Family сохраняет workflow, а не модель.
 - `revision_id` — SHA-256 canonical parser/specification/schema/descriptions; одинаковый content дедуплицируется даже при гонке workflow, evidence объединяется без перезаписи ревизии.
 - Перед сохранением parser исполняется на start/middle/end evidence чужих Families; совпадение отклоняется в той же `BEGIN IMMEDIATE` транзакции.
-- Каждое успешное применение записывается в `parser_evidence` без изменения старой ревизии; baseline ограничен 100 равномерно распределёнными evidence при полном ledger для аудита.
+- Каждое успешное применение записывается в `parser_evidence` без изменения старой ревизии; baseline ограничен 100 равномерно распределёнными evidence из всей истории Family при полном ledger для аудита.
 - Grok registry хранит полные определения, описания, examples и отдельные embeddings.
 
 ## Полный запуск с нуля
@@ -113,7 +113,7 @@ uv run parser-agent-stage decision.run \
   --output output/decision.json
 ```
 
-Все 18 activities доступны через `StageWorkflow`. Input — JSON-объект с именами аргументов; output — чистый JSON результата, пригодный для входа следующего этапа. При ошибке существующий output не перезаписывается. Полное руководство: [docs/stage-runner.md](docs/stage-runner.md).
+Все 19 activities доступны через `StageWorkflow`. Input — JSON-объект с именами аргументов; output — чистый JSON результата, пригодный для входа следующего этапа. При ошибке существующий output не перезаписывается. Полное руководство: [docs/stage-runner.md](docs/stage-runner.md).
 
 ### 7. Остановка
 
@@ -129,6 +129,7 @@ docker compose down
 interpretation → search → execution → coverage.bind* → decision
                                                       ├─ unknown → acceptance.unknown
                                                       ├─ reuse → verification.reuse → review → acceptance.reuse
+                                                      ├─ research → research.run (baseline + proposal)
                                                       └─ изменение → baseline → specification → construction
                                                                            → verification → review
                                                                            → classify diff → revision → save → create
@@ -144,8 +145,9 @@ Verification/review могут вернуть работу в analysis, specific
 |---|---|
 | Analysis (2) | Только необязательный `probe_format` и `report_feedback`; offsets вычисляет runner после ответа модели. |
 | Coverage binding (8) | Только focused read/execute tools для одного кандидата; без web, поиска и сохранения. |
-| Specification (18 по умолчанию, 19 с web) | Registry/format/Grok reads; web только opt-in. |
-| Construction (23 по умолчанию, 24 с web) | Все Grok/pipeline execute/validate/evaluate, baseline/registry reads, `save_grok_pattern`. |
+| Specification (13 по умолчанию, 14 с web) | Focused format/Grok reads и feedback; без registry-wide Family tools; web только opt-in. |
+| Research (15) | Focused ReAct fallback: только заданные candidates, компактный `get_parser_baseline` и execute/validate/evaluate; без registry-wide search, web и save. |
+| Construction (18 по умолчанию, 19 с web) | Все Grok/pipeline execute/validate/evaluate, focused Grok/feedback reads, `save_grok_pattern`; без registry-wide Family tools. |
 | Review (11) | `locate_value`, три точных read tools и все execute/evaluate tools; без поиска, web и сохранения. |
 
 Полные сигнатуры и матрица доступа: [docs/tools.md](docs/tools.md).
@@ -199,7 +201,7 @@ Mypy использует `strict=true` для исходников и тест�
 - semantic alias проходит coverage.bind + verification.reuse + review; value/required mismatch отклоняются;
 - contains/decomposes требуют фактических компонентов; одинаковые repeated values не доказывают несколько полей;
 - rejected alias reuse выравнивает specification до первого construction и сохраняет budget на финальный review;
-- при отсутствии captures у всех candidates разрешена new_family с uncertainties; partial capture оставляет unknown;
+- неоднозначные несовпадения направляются в ReAct `research.run` без static-token/highest-score эвристик; proposal проходит baseline/RAW validation и обычные verification/review;
 - одиночное `raw_message` канонизируется в `raw` без duplicate-переименования;
 - canonical revision_id не зависит от evidence/verification; concurrent save дедуплицируется, legacy NULL не backfill-ится;
 - nested spans сохраняют character/UTF-8 offsets и layer; missing/duplicate/partial overlap отклоняются, parent containment допустим;
@@ -238,7 +240,8 @@ Mypy использует `strict=true` для исходников и тест�
 | `activities/search.py` | Candidate search и fallback. |
 | `activities/execution.py` | Фактическое исполнение и прямой name/value coverage существующих кандидатов. |
 | `activities/coverage.py` | Модельный CoverageBindingPlan для одного кандидата, focused tools и детерминированная проверка bindings. |
-| `activities/decision.py` | Предварительное решение, перевод rejected reuse и финальная diff-классификация. |
+| `activities/decision.py` | Предварительное решение, research fallback, перевод rejected reuse и финальная diff-классификация. |
+| `activities/research.py` | ReAct baseline research, ResearchProposal, baseline/RAW validation и unknown fallback. |
 | `activities/specification.py` | Semantic/output specification и её semantic validation. |
 | `activities/construction.py` | ReAct-конструирование и самопроверка кандидата. |
 | `activities/verification.py` | Детерминированная проверка нового кандидата и reuse. |

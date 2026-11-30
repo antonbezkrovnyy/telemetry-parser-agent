@@ -10,6 +10,7 @@ from parser_agent.activities.coverage import CoverageActivity
 from parser_agent.activities.decision import DecisionActivity
 from parser_agent.activities.execution import ExecutionActivity
 from parser_agent.activities.registry import RegistryActivity
+from parser_agent.activities.research import ResearchActivity
 from parser_agent.activities.review import ReviewActivity
 from parser_agent.activities.revision import RevisionActivity
 from parser_agent.activities.specification import SpecificationActivity
@@ -22,6 +23,7 @@ from parser_agent.contracts import (
     CaptureSpan,
     CoverageBinding,
     CoverageBindingPlan,
+    CoverageIssue,
     CoverageReport,
     FamilyDescription,
     GrokLayer,
@@ -38,9 +40,11 @@ from parser_agent.contracts import (
     RawObservation,
     RecordField,
     ResearchDecision,
+    ResearchProposal,
     ReviewIssue,
     ReviewReport,
     ReviewRequest,
+    RevisionPlan,
     SemanticSpecification,
     StructureLayer,
     VerificationReport,
@@ -48,6 +52,7 @@ from parser_agent.contracts import (
 from parser_agent.errors import StageFailure
 from parser_agent.registry import Registry
 from parser_agent.stage_definitions import get_stage, serialize_result
+from parser_agent.tools import tools_for_stage
 
 
 def parser_definition() -> ParserDefinition:
@@ -262,7 +267,7 @@ def test_decision_single_candidate_and_invalid_reuse_branches() -> None:
     assert activity.run(RawObservation(raw="event"), interpretation, [evidence]).kind == "extend_layer"
     second = evidence_for_coverage()
     second.candidate = CandidateReference(family_id="other", revision=1)
-    assert activity.run(RawObservation(raw="event"), interpretation, [evidence, second]).kind == "new_family"
+    assert activity.run(RawObservation(raw="event"), interpretation, [evidence, second]).kind == "research"
     request = review_request(VerificationReport(ok=True))
     request.decision.family_id = None
     with pytest.raises(StageFailure):
@@ -381,4 +386,97 @@ def test_coverage_plan_returns_assessment_issues(tmp_path: Path) -> None:
         parser_definition(),
     )
     assert issues
+    registry.close()
+
+
+def test_research_proposal_contract_baseline_validation_and_tools(tmp_path: Path) -> None:
+    registry = Registry(tmp_path / "registry.db")
+    activity = ResearchActivity(cast(BaseChatModel, object()), registry)
+    observation = RawObservation(raw="event")
+    reference = CandidateReference(family_id="family", revision=1)
+    spec = specification()
+    current = candidate()
+    proposal = ResearchProposal(
+        decision=ResearchDecision(
+            kind="new_variant",
+            family_id="family",
+            revision=1,
+            baseline=reference,
+            reason="Research selected a variant",
+        ),
+        specification=spec,
+        candidate=current,
+    )
+    assert activity.proposal_issues(proposal, observation, analysis()) == ["research_baseline_not_found"]
+    proposal.decision.revision = 2
+    assert activity.proposal_issues(proposal, observation, analysis()) == [
+        "research_baseline_decision_mismatch",
+        "research_baseline_not_found",
+    ]
+    proposal.decision.baseline = None
+    assert activity.proposal_issues(proposal, observation, analysis()) == ["research_baseline_required"]
+    proposal.decision.baseline = reference
+    proposal.decision.revision = 1
+    current.observations[0].raw = "other"
+    assert "research_raw_mismatch" in activity.proposal_issues(proposal, observation, analysis())
+    current.observations[0].raw = "event"
+    family, parser_description = current.family_description, current.parser_description
+    registry.save_revision(
+        RevisionPlan(
+            family_id="family",
+            revision=1,
+            parser=parser_definition(),
+            specification=spec,
+            record_schema=spec.record_schema,
+            evidence=["event"],
+            family_description=family,
+            parser_description=parser_description,
+            verification=VerificationReport(ok=True),
+        )
+    )
+    assert activity.proposal_issues(proposal, observation, analysis()) == []
+    proposal.decision.kind = "new_family"
+    assert activity.proposal_issues(proposal, observation, analysis()) == ["research_new_family_baseline_forbidden"]
+    unknown = ResearchProposal(decision=ResearchDecision(kind="unknown", reason="Insufficient evidence"))
+    assert activity.proposal_issues(unknown, observation, analysis()) == []
+    with pytest.raises(ValueError, match="Unknown research forbids"):
+        ResearchProposal(
+            decision=ResearchDecision(kind="unknown", reason="Invalid"),
+            specification=spec,
+        )
+    with pytest.raises(ValueError, match="Research proposal requires"):
+        ResearchProposal(decision=ResearchDecision(kind="reuse", reason="Invalid"))
+    with pytest.raises(ValueError, match="Actionable research requires"):
+        ResearchProposal(decision=ResearchDecision(kind="new_family", reason="Invalid"))
+    names = {tool.name for tool in tools_for_stage("research", registry)}
+    assert "get_parser_baseline" in names
+    assert "get_parser_family" not in names
+    assert "evaluate_candidate" in names
+    assert "save_grok_pattern" not in names
+    assert "list_parser_families" not in names
+    assert "semantic_search_parser_families" not in names
+    assert "duckduckgo_search" not in names
+    baseline_tool = next(tool for tool in tools_for_stage("research", registry) if tool.name == "get_parser_baseline")
+    compact = baseline_tool.invoke({"family_id": "family", "revision": 1})["family"]
+    assert "verification" not in compact
+    assert "strategy" not in compact["specification"]
+    assert "format_features" not in compact["specification"]
+    assert "pitfalls" not in compact["specification"]
+    assert compact["evidence"] == ["event"]
+    assert compact["available_revisions"] == [1]
+    assert baseline_tool.invoke({"family_id": "missing", "revision": 1}) == {"ok": False, "family": None}
+    for stage in ("specification", "construction"):
+        stage_names = {tool.name for tool in tools_for_stage(stage, registry)}
+        assert "list_parser_families" not in stage_names
+        assert "semantic_search_parser_families" not in stage_names
+        assert "get_parser_family" not in stage_names
+    detailed = evidence_for_coverage()
+    detailed.record = {"raw": "event", "msg_id": "106100"}
+    detailed.coverage.issues = [CoverageIssue(code="uncovered_observed_field", message="Repeated verbose message")]
+    focused = ResearchActivity._evidence_json(detailed)
+    assert "trace" not in focused
+    assert "spans" not in focused
+    assert '"raw":' not in focused
+    assert "Repeated verbose message" not in focused
+    assert "validation_issues" in focused
     registry.close()

@@ -222,6 +222,13 @@ def test_pipeline_evaluate_baseline_and_probe_paths() -> None:
     )
     result = evaluate_candidate([stage], schema, [Observation(raw="a=1")], baseline)
     assert result["ok"] is False
+    compatible = baseline.model_copy(
+        update={
+            "require_backward_compatibility": True,
+            "observations": [Observation(raw="a=1")],
+        }
+    )
+    assert evaluate_candidate([stage], schema, [Observation(raw="a=1")], compatible)["ok"] is True
     assert "input_too_large" in probe_format("A" * 1_000_001)["evidence"]["error"]
     probed = probe_format("CEF:0|V|P|1|E|N|4|a=1,b=2")
     assert probed["candidates"]

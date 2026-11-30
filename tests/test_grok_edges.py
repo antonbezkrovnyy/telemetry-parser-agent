@@ -156,3 +156,41 @@ def test_grok_evaluate_empty_observation_and_baseline_regression() -> None:
     assert evaluate_candidate(layers, {}, record_schema, [Observation(raw="event")], baseline)["ok"] is True
     baseline.observations = [Observation(raw="123")]
     assert evaluate_candidate(layers, {}, record_schema, [Observation(raw="event")], baseline)["ok"] is False
+
+
+def test_candidate_is_executed_on_all_baseline_history() -> None:
+    record_schema = schema()
+    baseline = ParserBaseline(
+        layers=[GrokLayer(name="event", source="raw", pattern="event")],
+        require_backward_compatibility=True,
+        record_schema=record_schema,
+        observations=[Observation(raw="event"), Observation(raw="another")],
+    )
+    candidate_layers = [GrokLayer(name="event", source="raw", pattern="(?<msg_id>[A-Za-z]+)")]
+    result = evaluate_candidate(
+        candidate_layers,
+        {},
+        record_schema,
+        [Observation(raw="current")],
+        baseline,
+    )
+    assert result["ok"] is True
+    assert len(result["baseline"]["results"]) == 2
+
+
+def test_new_variant_may_specialize_while_previous_parser_keeps_its_evidence() -> None:
+    record_schema = schema()
+    baseline = ParserBaseline(
+        layers=[GrokLayer(name="event", source="raw", pattern="(?<msg_id>[A-Za-z]+)")],
+        record_schema=record_schema,
+        observations=[Observation(raw="event")],
+    )
+    result = evaluate_candidate(
+        [GrokLayer(name="event", source="raw", pattern="(?<msg_id>47)")],
+        {},
+        record_schema,
+        [Observation(raw="47")],
+        baseline,
+    )
+    assert result["ok"] is True
+    assert result["baseline"]["ok"] is True

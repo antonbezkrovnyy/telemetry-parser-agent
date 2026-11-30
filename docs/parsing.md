@@ -269,4 +269,4 @@ Grok и pipeline evaluate_observations:
 3. добавляют capture_mismatch для expected;
 4. возвращают список результатов и общий ok.
 
-Baseline использует собственные observations/schema/constraints. Ожидаемые captures прежних evidence восстанавливаются только если они присутствуют в переданном ParserBaseline; `registry.baseline` создаёт observations без expected.
+Для `extend_layer` (`require_backward_compatibility=true`) новый candidate со своими layers/stages/schema/constraints исполняется на объединённых historical observations. Для `new_variant` прежний parser исполняется только на evidence выбранной ревизии, а новый candidate — на новых observations; специализация допустима благодаря historical fallback. Ожидаемые captures прежних evidence восстанавливаются только если они присутствуют в переданном ParserBaseline; `registry.baseline` создаёт observations без expected.

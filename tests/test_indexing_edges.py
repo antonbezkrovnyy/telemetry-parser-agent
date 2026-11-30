@@ -113,3 +113,20 @@ def test_embedding_encoder_normalizes_and_rejects_zero_vector(monkeypatch: pytes
         with pytest.raises(ValueError, match="zero_vector"):
             semantic._encode("text")
     semantic.connection.close()
+
+
+def test_family_search_returns_only_latest_revision(monkeypatch: pytest.MonkeyPatch) -> None:
+    semantic = index()
+    semantic.connection.execute("INSERT INTO parser_families VALUES ('match', 1, 'access old', 'grok')")
+    semantic.connection.execute("INSERT INTO parser_families VALUES ('match', 2, 'access new', 'grok')")
+    unconfigured(monkeypatch)
+    assert [(item.family_id, item.revision) for item in semantic.search("access").candidates] == [("match", 2)]
+    configured(monkeypatch)
+    monkeypatch.setattr(semantic, "_encode", lambda text: [1.0, 0.0])
+    for revision in (1, 2):
+        semantic.connection.execute(
+            "INSERT INTO semantic_embeddings VALUES (?, 'model', '', '', ?)",
+            (f"family:match@{revision}", json.dumps([1.0, 0.0])),
+        )
+    assert [(item.family_id, item.revision) for item in semantic.search("vector").candidates] == [("match", 2)]
+    semantic.connection.close()

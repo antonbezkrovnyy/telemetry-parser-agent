@@ -58,7 +58,11 @@ class ConstructionActivity:
             "Parsing extracts observed syntax; do not add derived fields, arithmetic relations or semantic "
             "normalization gates. Cross-field consistency is outside acceptance unless required for syntax. "
             "Execute and validate Grok or pipeline, then always call the corresponding evaluate candidate tool "
-            "on all observations and the baseline. Correct every error or ok=false and repeat execution. "
+            "on all observations and the baseline. For extend_layer the returned candidate itself must fullmatch "
+            "every historical observation under the returned schema. For new_variant evaluate the returned candidate "
+            "on new observations and the previous parser on the selected baseline evidence: a specialized variant "
+            "need not parse historical variants because historical fallback preserves them. Correct every error "
+            "or ok=false and repeat execution. "
             "Address previous verification and review parser issues before returning the complete candidate."
         )
         human = "\n".join(

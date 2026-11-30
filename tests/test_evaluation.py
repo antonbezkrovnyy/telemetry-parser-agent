@@ -71,8 +71,9 @@ def test_protocol_extension_is_classified_by_diff_and_regression() -> None:
     baseline = ParserBaseline(
         layers=previous.layers,
         patterns={"PROTOCOL": "tcp|udp"},
+        require_backward_compatibility=True,
         record_schema=schema,
-        observations=[Observation(raw="tcp"), Observation(raw="udp")],
+        observations=[Observation(raw="tcp"), Observation(raw="udp"), Observation(raw="icmp")],
     )
     report = evaluate_candidate(
         current,
@@ -266,24 +267,28 @@ def test_ambiguous_family_is_unknown_not_poison_record() -> None:
     assert "Multiple families" in decision.reason
 
 
-def test_no_reusable_captures_allows_new_family_with_documented_uncertainties() -> None:
+def test_unmatched_candidates_route_to_react_research_without_score_heuristics() -> None:
     evidence = CandidateEvidence(
-        candidate=CandidateReference(family_id="existing", revision=1),
+        candidate=CandidateReference(family_id="existing", revision=1, score=0.9),
         matched=False,
         parser_result=ParserResult(ok=False, error="no_match", failed_layer="envelope"),
         coverage=CoverageReport(ok=False),
+        record={"raw": "record", "msg_id": "106100"},
         validation_issues=["parser:no_match"],
     )
     interpretation = InitialInterpretation(
-        summary="New format with non-blocking uncertainties",
+        summary="Existing event with unresolved grammar",
+        stable_identifiers=["ASA-5-106100"],
+        identifiers=["%ASA-5-106100"],
         uncertainties=["Timestamp has no explicit timezone"],
-        search_query="new format",
+        search_query="ASA 106100",
     )
     decision = DecisionActivity().run(RawObservation(raw="record"), interpretation, [evidence])
-    assert decision.kind == "new_family"
+    assert decision.kind == "research"
+    assert decision.baseline is None
     evidence.parser_result.captures["partial"] = "value"
     decision = DecisionActivity().run(RawObservation(raw="record"), interpretation, [evidence])
-    assert decision.kind == "unknown"
+    assert decision.kind == "research"
 
 
 def test_required_contract_change_routes_to_variant_despite_unrelated_uncertainties() -> None:
@@ -320,7 +325,7 @@ def test_required_contract_change_routes_to_variant_despite_unrelated_uncertaint
         )
     )
     decision = DecisionActivity().run(RawObservation(raw="record"), interpretation, [evidence])
-    assert decision.kind == "unknown"
+    assert decision.kind == "research"
 
 
 def anchor_candidate(anchor: str, dispatch: str, prefix: str = "") -> ParserCandidate:

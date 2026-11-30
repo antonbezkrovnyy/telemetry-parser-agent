@@ -4,7 +4,9 @@
 
 ## Назначение
 
-Детерминированно выбрать одну из пяти веток по интерпретации и фактическим результатам существующих парсеров. LLM и tools на этом этапе не используются. Перед decision workflow при необходимости вызывает [coverage.bind](03a-coverage.md): разные analysis/parser имена могут быть связаны только после проверки фактических record values.
+Детерминированно выбрать предварительную ветку по интерпретации и фактическим результатам существующих парсеров. LLM и tools на этом этапе не используются. Перед decision workflow при необходимости вызывает [coverage.bind](03a-coverage.md).
+
+Этап не выбирает baseline по static-token similarity или highest semantic score. Если доступных доказательств недостаточно для ясной ветки, возвращается внутренний `kind=research`, после которого [ReAct research](04a-research.md) исследует кандидатов и возвращает структурированный proposal.
 
 ## Вход и выход
 
@@ -18,61 +20,52 @@ DecisionActivity().run(
 
 ## Точный порядок правил
 
-Порядок важен: более поздние правила видят только записи, не обработанные ранее.
+### 1. Несколько matched Family → `unknown`
 
-### 1. Неоднозначность нескольких Family
+Если `item.matched=true` более чем у одной Family, возвращается `unknown` с причиной `Multiple families accepted the same record; manual disambiguation is required`. Совпадение нескольких ревизий одной Family не считается ambiguous.
 
-```python
-matched = [item for item in evidence if item.matched]
-families = {item.candidate.family_id for item in matched}
-```
+### 2. Есть matched → `reuse`
 
-Если совпало более одной Family, возвращается `kind=unknown` с причиной `Multiple families accepted the same record; manual disambiguation is required`. Это легитимная неоднозначность исследования, а не poison-record исключение.
-
-Совпадение нескольких ревизий одной Family не считается ambiguous. Выбирается первый matched в порядке evidence.
-
-### 2. `reuse`
-
-Если есть matched, возвращается kind=`reuse`, family_id/revision первого matched. Baseline не задаётся. Workflow передаёт CoverageReport выбранного evidence в `verification.reuse`, затем выполняет independent review и только после accepted вызывает `acceptance.reuse`.
+Выбираются family_id/revision первого matched evidence. Workflow выполняет `verification.reuse`, independent review и только затем `acceptance.reuse`.
 
 ### 3. Нет evidence → `new_family`
 
-Если список evidence пуст, возвращается `new_family`. Причины могут быть разными: пустой реестр, пустой поиск после fallback или пропущенные отсутствующие записи. Uncertainties в этом случае не проверяются.
+Пустой список evidence означает отсутствие кандидатов. Возвращается `new_family` без baseline, uncertainties не проверяются.
 
 ### 4. Доказанный grammar + required-contract conflict → `new_variant`
 
-До общего unknown проверяется один кандидат. Если parser_result.ok=true, validation_issues пусты, хотя бы одно поле покрыто, а все coverage issues имеют код `required_output_contract_mismatch`, выбирается `new_variant` с baseline. Причина: grammar и значения доказаны, но required output contract изменился. Unrelated uncertainties не мешают этой конкретной поправке.
+Для одного кандидата проверяются одновременно:
 
-Любой дополнительный coverage code, parser/validation failure, отсутствие покрытых полей или несколько кандидатов отключают это правило.
+- `parser_result.ok=true`;
+- пустые `validation_issues`;
+- непустой `coverage.covered_fields`;
+- все coverage issues имеют код `required_output_contract_mismatch`.
 
-### 5. Uncertainties → `unknown`
+При успехе возвращается `new_variant` с baseline. Unrelated uncertainties не блокируют это доказанное правило. Дополнительные coverage codes его отключают.
 
-Если кандидаты были исполнены, ни один не совпал и не сработало required-contract правило, то при пустом `interpretation.uncertainties` возвращается `unknown`. Исключение: если у всех candidates `parser_result.captures` пуст, возвращается `new_family` — расширять существующую грамматику нечего, а uncertainties остаются в analysis/feedback. Если хотя бы один capture есть, неопределённость по-прежнему приводит к `unknown`.
+### 5. Один кандидат без uncertainties
 
-### 6. Ровно один неуспешный кандидат
+Для одного кандидата при пустом `interpretation.uncertainties` применяются последовательно:
 
-Если `len(evidence) == 1`, проверяются два правила.
+1. Точное совпадение `candidate.family_id` с одним из `interpretation.identifiers` → `new_variant` с baseline.
+2. Непустые captures или `failed_layer` → `extend_layer` с baseline.
+3. Ни captures, ни failed_layer → `new_family` без baseline.
 
-#### `new_variant`
+### 6. Остальные несовпадения → `research`
 
-```python
-candidate.candidate.family_id in interpretation.identifiers
+Несколько несовпавших кандидатов, uncertainties, partial captures без ясной одиночной ветки и другие неоднозначные случаи возвращают:
+
+```json
+{
+  "kind": "research",
+  "family_id": null,
+  "revision": null,
+  "baseline": null,
+  "reason": "Existing candidates require ReAct baseline and grammar research"
+}
 ```
 
-Точное строковое равенство family_id одному из identifiers. Возвращаются family_id/revision и `baseline=CandidateReference`. Семантика: общий идентификатор, но другая грамматика.
-
-#### `extend_layer`
-
-Если идентификатор не совпал, но выполняется хотя бы одно:
-
-- `parser_result.captures` непуст;
-- `parser_result.failed_layer` непуст;
-
-возвращается `extend_layer` с baseline. Предполагается частичное совпадение существующей грамматики.
-
-### 7. Иначе `new_family`
-
-Несколько неуспешных кандидатов без matched, один кандидат без captures/failed_layer и другие оставшиеся случаи приводят к `new_family` без baseline.
+`research` не является терминальным статусом и не передаётся в acceptance. Workflow вызывает `research.run`, после чего использует decision из ResearchProposal.
 
 ## Таблица последствий
 
@@ -80,27 +73,17 @@ candidate.candidate.family_id in interpretation.identifiers
 |---|---|---|---|
 | `reuse` | Выбранной ревизии | null | `verification.reuse` → review → `acceptance.reuse` |
 | `unknown` | null | null | `acceptance.unknown` |
+| `research` | null | null | `research.run` |
 | `new_family` | null | null | `specification.run` |
 | `new_variant` | Существующей Family | CandidateReference | `registry.baseline` → specification |
 | `extend_layer` | Существующей Family | CandidateReference | `registry.baseline` → specification |
-
-## Ошибки и ограничения
-
-- Совпадение нескольких Family возвращает `unknown` и сохраняет feedback через acceptance.unknown; Temporal retry для такой легитимной неоднозначности не выполняется.
-- Правила используют family_id как возможный event identifier; отдельного сопоставления msg_id с family_id в контракте нет.
-- При нескольких несовпавших кандидатах не выбирается «лучший partial»: результатом обычно является `new_family`.
-- Пустой `failed_layer` и отсутствие captures не дают основания для расширения.
 
 ## Rejected reuse и окончательный diff
 
 `decision.from_reuse_review` превращает отклонённый reviewer reuse в предварительный `extend_layer` с baseline. Это ещё не окончательная классификация.
 
-После успешного construction/verification/review `decision.classify` вызывает детерминированный `classify_change`. Одно изменённое Grok definition, один layer или одна pipeline stage при неизменных schema/constraints дают `extend_layer`; более широкий diff или schema/constraints changes дают `new_variant`; без baseline — `new_family`.
+После успешного construction или ResearchProposal, verification и review `decision.classify` вызывает `classify_change`. Одно изменённое Grok definition, один layer или одна pipeline stage при неизменных schema/constraints дают `extend_layer`; более широкий diff или schema/constraints changes дают `new_variant`; без baseline — `new_family`.
 
 ## Наблюдение
 
-После успеха workflow записывает kind в `WorkflowProgress.decision`. CLI показывает его при следующем изменении прогресса. Reason доступен в результате activity через Temporal history.
-
-## Полный реальный пример
-
-Все фактические результаты цепочки и их поля: [Cisco ASA по этапам](../example-asa.md).
+Workflow записывает предварительный kind в `WorkflowProgress.decision`. CLI показывает его при следующем изменении прогресса. Reason доступен в Temporal history.

@@ -17,7 +17,7 @@ RegistryActivity(registry).baseline(
 ) -> ParserBaseline
 ```
 
-Reference содержит точные family_id и revision, выбранные `decision.run`.
+Reference содержит точные family_id и revision, выбранные `decision.run` или ReAct `research.run`.
 
 ## Чтение и преобразование
 
@@ -29,14 +29,15 @@ Reference содержит точные family_id и revision, выбранны�
 | Baseline | Источник |
 |---|---|
 | `kind` | `parser.kind` |
+| `require_backward_compatibility` | `true` только для extend_layer; для new_variant false |
 | `layers` | `parser.layers` |
 | `patterns` | Список GrokPattern преобразуется в `name → definition` |
 | `stages` | `parser.stages` |
 | `record_schema` | Сохранённая схема ревизии |
-| `observations` | `registry.evidence_for` объединяет исходную `evidence_json` и все строки `parser_evidence` без дублей |
+| `observations` | Для extend_layer `baseline_evidence(include_history=true)` объединяет всю историю Family; для new_variant только evidence выбранной ревизии; при >100 сохраняется равномерная выборка с первой и последней |
 | `constraints` | `parser.constraints` |
 
-Expected captures прежних исследований не сохраняются и потому в baseline observations пусты. Проверяются полный разбор и схема, но не прежние ожидаемые значения captures.
+Expected captures прежних исследований не сохраняются и потому в baseline observations пусты. Для extend_layer verification и model-facing evaluate tools исполняют новый candidate на всей истории с его schema/constraints. Для new_variant прежний parser исполняется только на evidence выбранной ревизии, а candidate — на новых observations: специализированные ревизии совместно покрывают corpus через historical fallback.
 
 ## Побочные эффекты
 
